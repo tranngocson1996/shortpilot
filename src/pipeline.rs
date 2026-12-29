@@ -644,7 +644,7 @@ impl Engine {
 }
 
 /// Ghép 3 đoạn hook (A, B, C) thành 1 video so sánh, có nhãn to ở trên
-async fn hooks_reel(
+pub async fn hooks_reel(
     ff: &Ff,
     variants: &[crate::project::Variant],
     lang: &str,
@@ -664,9 +664,12 @@ async fn hooks_reel(
             v.label,
             script::hook_label(&v.style, lang).to_uppercase()
         );
+        // chữ dài thì thu nhỏ cho vừa nhãn
+        let fs: f32 = (900.0 / (text.chars().count() as f32 * 0.62)).min(58.0);
         let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="200" viewBox="0 0 1080 200" font-family="Be Vietnam Pro, Arial, sans-serif"><rect x="90" y="40" width="900" height="120" rx="60" fill="{accent}"/><text x="540" y="122" text-anchor="middle" font-size="58" font-weight="900" fill="#111111">{}</text></svg>"##,
-            scene::esc(&text)
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="200" viewBox="0 0 1080 200" font-family="Be Vietnam Pro, Arial, sans-serif"><rect x="50" y="40" width="980" height="120" rx="60" fill="{accent}"/><text x="540" y="{ty}" text-anchor="middle" font-size="{fs}" font-weight="900" fill="#111111">{}</text></svg>"##,
+            scene::esc(&text),
+            ty = 100.0 + fs * 0.36
         );
         scene::render_png(&svg, 1080, 200, &png)?;
         args.extend([
@@ -681,7 +684,7 @@ async fn hooks_reel(
         // giữ thêm 1.5 giây sau hook để thấy đoạn nối vào phần sau
         let d = (v.hook_end + 1.5).min(v.duration);
         fc += &format!(
-            "[{k}:v]trim=0:{d:.3},setpts=PTS-STARTPTS[v{k}];[{l}:v]trim=0:{d:.3},setpts=PTS-STARTPTS[l{k}];[v{k}][l{k}]overlay=0:250:shortest=1[o{k}];[{k}:a]atrim=0:{d:.3},asetpts=PTS-STARTPTS[a{k}];",
+            "[{k}:v]trim=0:{d:.3},setpts=PTS-STARTPTS[v{k}];[{l}:v]trim=0:{d:.3},setpts=PTS-STARTPTS[l{k}];[v{k}][l{k}]overlay=0:170:shortest=1[o{k}];[{k}:a]atrim=0:{d:.3},asetpts=PTS-STARTPTS[a{k}];",
             l = n + k
         );
     }
