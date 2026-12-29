@@ -28,9 +28,16 @@ pub struct Look {
     pub highlight: String,
     pub handle: String,
     pub channel: String,
+    /// nền giấy trắng (người que) thay vì nền tối
+    pub paper: bool,
 }
 
-fn esc(s: &str) -> String {
+/// Nền giấy: đổi chữ / thẻ trắng thành màu mực (ô icon, bóng thoại dùng #fffffe nên giữ nguyên)
+pub(crate) fn paper_ink(svg: &str) -> String {
+    svg.replace(r##"fill="#ffffff""##, r##"fill="#1f1f1f""##)
+}
+
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -83,7 +90,7 @@ pub fn wrap(text: &str, font_px: f32, max_w: f32, factor: f32) -> Vec<String> {
     lines
 }
 
-fn svg_doc(w: u32, h: u32, body: &str) -> String {
+pub(crate) fn svg_doc(w: u32, h: u32, body: &str) -> String {
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="{SANS}">{body}</svg>"#
     )
@@ -91,6 +98,22 @@ fn svg_doc(w: u32, h: u32, body: &str) -> String {
 
 /// Nền tự tạo: gradient + lưới mờ + 2 quầng sáng màu nhấn
 pub fn background_svg(look: &Look) -> String {
+    if look.paper {
+        // giấy kẻ chấm nhẹ
+        let mut dots = String::new();
+        for y in (60..H).step_by(60) {
+            for x in (60..W).step_by(60) {
+                dots += &format!(r#"<circle cx="{x}" cy="{y}" r="2.2"/>"#);
+            }
+        }
+        return svg_doc(
+            W,
+            H,
+            &format!(
+                r##"<rect width="{W}" height="{H}" fill="#fbfaf6"/><g fill="#1f1f1f" fill-opacity="0.08">{dots}</g>"##
+            ),
+        );
+    }
     let mut grid = String::new();
     for x in (0..=W).step_by(90) {
         grid += &format!(r#"<line x1="{x}" y1="0" x2="{x}" y2="{H}"/>"#);
@@ -117,7 +140,7 @@ pub fn background_svg(look: &Look) -> String {
     )
 }
 
-fn handle_svg(look: &Look) -> String {
+pub(crate) fn handle_svg(look: &Look) -> String {
     if look.handle.trim().is_empty() {
         return String::new();
     }
@@ -402,7 +425,7 @@ fn window_svg(
     s
 }
 
-fn heading(text: &str, look: &Look, y: f32) -> (String, f32) {
+pub(crate) fn heading(text: &str, look: &Look, y: f32) -> (String, f32) {
     if text.trim().is_empty() {
         return (String::new(), 0.0);
     }
@@ -422,10 +445,10 @@ fn reveal_durations(n: usize, dur: f64) -> Vec<f64> {
 }
 
 /// Ô icon nền trắng bo góc (kiểu icon app)
-fn icon_tile(uri: &str, x: f32, y: f32, size: f32, look: &Look) -> String {
+pub(crate) fn icon_tile(uri: &str, x: f32, y: f32, size: f32, look: &Look) -> String {
     let pad = size * 0.2;
     format!(
-        r##"<rect x="{x}" y="{y}" width="{size}" height="{size}" rx="{r}" fill="#ffffff" stroke="{a}" stroke-opacity="0.6" stroke-width="3"/><image href="{uri}" x="{ix}" y="{iy}" width="{is}" height="{is}" preserveAspectRatio="xMidYMid meet"/>"##,
+        r##"<rect x="{x}" y="{y}" width="{size}" height="{size}" rx="{r}" fill="#fffffe" stroke="{a}" stroke-opacity="0.6" stroke-width="3"/><image href="{uri}" x="{ix}" y="{iy}" width="{is}" height="{is}" preserveAspectRatio="xMidYMid meet"/>"##,
         r = size * 0.24,
         a = look.accent,
         ix = x + pad,
@@ -517,6 +540,9 @@ pub fn overlay_frames(
     idx: usize,
     icons: &HashMap<String, String>,
 ) -> Result<SceneFrames> {
+    if sc.kind == "stick" {
+        return crate::stick::frames(sc, look, dur, dir, idx, icons);
+    }
     let dim = if has_media {
         r##"<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.35"/><stop offset="0.5" stop-color="#000" stop-opacity="0.45"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#dim)"/>"##
     } else {
@@ -848,9 +874,16 @@ pub fn overlay_frames(
                 let (t, _) = centered_text(&sc.text, ty, 70.0, "#ffffff", 860.0);
                 push(
                     &mut steps,
-                    format!(
-                        r##"<rect x="70" y="{top}" width="940" height="{bh}" rx="28" fill="#000000" fill-opacity="0.45"/>{t}"##
-                    ),
+                    if has_media {
+                        format!(
+                            r##"<rect x="70" y="{top}" width="940" height="{bh}" rx="28" fill="#000000" fill-opacity="0.45"/>{}"##,
+                            t.replace(r##"fill="#ffffff""##, r##"fill="#fffffd""##)
+                        )
+                    } else {
+                        format!(
+                            r##"<rect x="70" y="{top}" width="940" height="{bh}" rx="28" fill="#ffffff" fill-opacity="0.08"/>{t}"##
+                        )
+                    },
                     Anim::Up,
                     if icon.is_some() { Some(Sfx::Pop) } else { None },
                 );
@@ -874,7 +907,11 @@ pub fn overlay_frames(
     let mut render = |body: String, d: f64, out: &mut Vec<(PathBuf, f64)>| -> Result<()> {
         let p = dir.join(format!("ov-{idx:02}-{n:03}.png"));
         n += 1;
-        render_png(&svg_doc(W, H, &format!("{base}{body}")), W, H, &p)?;
+        let mut svg = svg_doc(W, H, &format!("{base}{body}"));
+        if look.paper {
+            svg = paper_ink(&svg);
+        }
+        render_png(&svg, W, H, &p)?;
         out.push((p, d));
         Ok(())
     };

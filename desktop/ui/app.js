@@ -14,7 +14,24 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", outro: "Kết (kêu gọi)" };
+const POSES = { stand: "Đứng", point: "Chỉ tay", think: "Suy nghĩ", shrug: "Nhún vai", wave: "Vẫy tay", laptop: "Gõ laptop", celebrate: "Ăn mừng", facepalm: "Ôm mặt", run: "Chạy" };
+const MOODS = { neutral: "Bình thường", happy: "Vui", sad: "Buồn", angry: "Giận", surprised: "Ngạc nhiên", confused: "Bối rối" };
+const opt = (map, sel) => Object.entries(map).map(([k, l]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${l}</option>`).join("");
+function actorsHtml(sc) {
+  const list = [...(sc.actors || [])];
+  while (list.length < 2) list.push({ name: "", pose: "stand", mood: "neutral", say: "" });
+  return `<label>Nhân vật (để trống tên nhân vật 2 nếu chỉ có 1 người)</label>` + list
+    .slice(0, 2)
+    .map(
+      (a, j) => `<div class="actor" data-j="${j}" style="display:grid;grid-template-columns:130px 120px 120px 1fr;gap:6px;margin-bottom:6px">
+        <input type="text" data-a="name" value="${esc(a.name)}" placeholder="${j ? "Senior" : "Dev mới"}" aria-label="Tên">
+        <select data-a="pose" aria-label="Tư thế">${opt(POSES, a.pose)}</select>
+        <select data-a="mood" aria-label="Biểu cảm">${opt(MOODS, a.mood)}</select>
+        <input type="text" data-a="say" value="${esc(a.say)}" placeholder="Câu trong bóng thoại (ngắn)" aria-label="Lời thoại"></div>`
+    )
+    .join("");
+}
 const voiceLabel = (id) => (VOICES || []).find((v) => v[0] === id)?.[1] || id;
 const voiceOptions = (sel) => (VOICES || [[sel, sel]]).map(([id, l]) => `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
 const STATUS = {
@@ -143,7 +160,8 @@ function sceneHtml(sc, i, n) {
     <label>Lời đọc</label><textarea class="prose" rows="2" data-k="narration">${esc(sc.narration)}</textarea>
     <label>Chữ trên màn hình</label><input type="text" data-k="text" value="${esc(sc.text)}">
     ${extra}
-    ${["code", "terminal", "outro"].includes(k) ? "" : `<label>Icon minh hoạ (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
+    ${k === "stick" ? actorsHtml(sc) : ""}
+    ${["code", "terminal", "outro"].includes(k) ? "" : `<label>${k === "stick" ? "Đạo cụ (1 icon: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
     ${k === "hook" || k === "stock" ? `<label>Từ khoá video nền (tiếng Anh, Pexels)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="programmer laptop night">` : ""}
   </div>`;
 }
@@ -186,6 +204,11 @@ function readScript() {
   s.hashtags = $("#ed-tags").value.split(/\s+/).filter(Boolean);
   $$("#scenes .scene").forEach((el) => {
     const sc = s.scenes[+el.dataset.i];
+    if (sc.type === "stick" || $('[data-k="type"]', el).value === "stick") {
+      sc.actors = $$(".actor", el)
+        .map((r) => ({ name: $('[data-a="name"]', r).value.trim(), pose: $('[data-a="pose"]', r).value, mood: $('[data-a="mood"]', r).value, say: $('[data-a="say"]', r).value.trim() }))
+        .filter((a, j) => j === 0 || a.name || a.say);
+    }
     $$("[data-k]", el).forEach((f) => {
       const k = f.dataset.k;
       if (k === "items") sc[k] = f.value.split("\n").map((x) => x.trimEnd()).filter((x) => x.trim());
@@ -220,7 +243,7 @@ function bindEditor() {
     new Audio(fileSrc(p)).play();
   };
   $("#editor").addEventListener("change", async (e) => {
-    if (e.target.id === "ed-voice") return saveNow();
+    if (e.target.id === "ed-voice" || e.target.dataset.a) return saveNow();
     if (e.target.matches('select[data-k="type"]')) {
       cur.project.script = readScript();
       await saveNow();
@@ -246,7 +269,7 @@ function bindEditor() {
   $("#add-scene").onclick = async () => {
     const s = readScript();
     const at = s.scenes.length && s.scenes[s.scenes.length - 1].type === "outro" ? s.scenes.length - 1 : s.scenes.length;
-    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [] });
+    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [], actors: [] });
     cur.project.script = s;
     renderEditor();
   };

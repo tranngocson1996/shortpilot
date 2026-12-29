@@ -39,10 +39,28 @@ pub struct Scene {
     /// Icon minh hoạ: logo công nghệ ("docker", "python") hoặc biểu tượng chung ("server", "database")
     #[serde(default)]
     pub icons: Vec<String>,
+    /// Nhân vật người que (cảnh "stick"), tối đa 2
+    #[serde(default)]
+    pub actors: Vec<Actor>,
 }
 
-pub const SCENE_KINDS: [&str; 8] = [
-    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "outro",
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Actor {
+    #[serde(default)]
+    pub name: String,
+    /// stand | point | think | shrug | wave | laptop | celebrate | facepalm | run
+    #[serde(default)]
+    pub pose: String,
+    /// neutral | happy | sad | angry | surprised | confused
+    #[serde(default)]
+    pub mood: String,
+    /// Câu trong bóng thoại (ngắn)
+    #[serde(default)]
+    pub say: String,
+}
+
+pub const SCENE_KINDS: [&str; 9] = [
+    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "stick", "outro",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +73,8 @@ pub struct Template {
     pub ready: bool,
     /// Giọng đọc hợp với thể loại (người dùng vẫn đổi được)
     pub voice: &'static str,
+    /// Giao diện: "dark" (nền tối) | "paper" (nền giấy, người que)
+    pub theme: &'static str,
     #[serde(skip)]
     pub guide: &'static str,
 }
@@ -71,6 +91,7 @@ pub fn templates() -> Vec<Template> {
             description: "API, Docker, cache… giải thích bằng ví dụ đời thường",
             ready: true,
             voice: MALE,
+            theme: "dark",
             guide: include_str!("prompts/it_explain.md"),
         },
         Template {
@@ -80,6 +101,7 @@ pub fn templates() -> Vec<Template> {
             description: "Lệnh terminal, phím tắt, mẹo code dùng được ngay",
             ready: true,
             voice: MALE,
+            theme: "dark",
             guide: include_str!("prompts/it_tips.md"),
         },
         Template {
@@ -89,6 +111,7 @@ pub fn templates() -> Vec<Template> {
             description: "Code sai → vì sao sai → code đúng",
             ready: true,
             voice: MALE,
+            theme: "dark",
             guide: include_str!("prompts/it_mistake.md"),
         },
         Template {
@@ -98,7 +121,18 @@ pub fn templates() -> Vec<Template> {
             description: "Tóm tắt tin công nghệ từ nội dung bạn dán vào",
             ready: true,
             voice: MALE,
+            theme: "dark",
             guide: include_str!("prompts/it_news.md"),
+        },
+        Template {
+            id: "stick_story",
+            group: "Người que",
+            name: "Chuyện người que (IT)",
+            description: "Hai nhân vật người que hỏi – đáp, tranh luận để giải thích kiến thức IT. Nền giấy trắng, vui, dễ hiểu",
+            ready: true,
+            voice: MALE,
+            theme: "paper",
+            guide: include_str!("prompts/stick_story.md"),
         },
         Template {
             id: "aff_review",
@@ -107,6 +141,7 @@ pub fn templates() -> Vec<Template> {
             description: "Sắp có (giai đoạn 2)",
             ready: false,
             voice: FEMALE,
+            theme: "dark",
             guide: "",
         },
         Template {
@@ -116,6 +151,7 @@ pub fn templates() -> Vec<Template> {
             description: "Sắp có (giai đoạn 3)",
             ready: false,
             voice: FEMALE,
+            theme: "dark",
             guide: "",
         },
     ]
@@ -149,7 +185,7 @@ fn schema() -> Value {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons"],
+                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons", "actors"],
                     "properties": {
                         "type": {"type": "string", "enum": SCENE_KINDS},
                         "narration": s,
@@ -158,7 +194,21 @@ fn schema() -> Value {
                         "code": s,
                         "lang": s,
                         "keywords": s,
-                        "icons": {"type": "array", "items": s}
+                        "icons": {"type": "array", "items": s},
+                        "actors": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["name", "pose", "mood", "say"],
+                                "properties": {
+                                    "name": s,
+                                    "pose": {"type": "string", "enum": crate::stick::POSES},
+                                    "mood": {"type": "string", "enum": crate::stick::MOODS},
+                                    "say": s
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -254,14 +304,25 @@ pub fn normalize(mut s: Script, cfg: &Config) -> Script {
             .map(|i| crate::icons::norm(i))
             .filter(|i| !i.is_empty())
             .collect();
+        sc.actors.truncate(2);
+        for a in &mut sc.actors {
+            a.pose = a.pose.trim().to_lowercase();
+            a.mood = a.mood.trim().to_lowercase();
+            if !crate::stick::POSES.contains(&a.pose.as_str()) {
+                a.pose = "stand".into();
+            }
+            if !crate::stick::MOODS.contains(&a.mood.as_str()) {
+                a.mood = "neutral".into();
+            }
+        }
         sc.narration = sc.narration.trim().to_string();
         sc.items.retain(|i| !i.trim().is_empty());
     }
     if let Some(first) = s.scenes.first_mut() {
-        if first.kind != "hook" && first.kind != "code" && first.kind != "terminal" {
+        if !matches!(first.kind.as_str(), "hook" | "code" | "terminal" | "stick") {
             first.kind = "hook".into();
         }
-        if first.text.trim().is_empty() {
+        if first.text.trim().is_empty() && first.kind != "stick" {
             first.text = s.title.clone();
         }
     }
@@ -347,7 +408,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            8
+            9
         );
     }
 }

@@ -11,6 +11,7 @@ pub mod project;
 pub mod scene;
 pub mod script;
 pub mod sfx;
+pub mod stick;
 pub mod stock;
 pub mod tts;
 

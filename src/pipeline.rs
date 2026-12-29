@@ -296,6 +296,17 @@ impl Engine {
             highlight: self.cfg.video.sub_highlight.clone(),
             handle: self.cfg.channel.handle.clone(),
             channel: self.cfg.channel.name.clone(),
+            paper: script::template(&p.template)
+                .map(|t| t.theme == "paper")
+                .unwrap_or(false),
+        };
+        let look = if look.paper {
+            Look {
+                accent: "#7c3aed".into(),
+                ..look
+            }
+        } else {
+            look
         };
         // icon minh hoạ (logo công nghệ / biểu tượng)
         let names: Vec<String> = sc.scenes.iter().flat_map(|x| x.icons.clone()).collect();

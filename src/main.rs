@@ -35,6 +35,8 @@ enum Cmd {
         file: PathBuf,
         #[arg(long)]
         render: bool,
+        #[arg(long, default_value = "it_explain")]
+        template: String,
     },
     /// Dựng (lại) video cho dự án
     Render { id: String },
@@ -94,9 +96,13 @@ async fn main() -> Result<()> {
                 println!("Video: {}", p.video.unwrap_or_default());
             }
         }
-        Cmd::FromJson { file, render } => {
+        Cmd::FromJson {
+            file,
+            render,
+            template,
+        } => {
             let sc: script::Script = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
-            let mut p = Project::new(&sc.title, "it_explain", eng.cfg.video.target_seconds);
+            let mut p = Project::new(&sc.title, &template, eng.cfg.video.target_seconds);
             p.script = Some(script::normalize(sc, &eng.cfg));
             p.status = "ready".into();
             p.provider = "file".into();

@@ -22,6 +22,7 @@ Các loại cảnh (type):
 - "code": text = tiêu đề ngắn; code = đoạn code ngắn, tối đa 11 dòng, mỗi dòng tối đa 34 ký tự; lang = ngôn ngữ (python, js, sql, bash, dockerfile…).
 - "terminal": text = tiêu đề ngắn; items = các dòng terminal, lệnh bắt đầu bằng "$ ", dòng kết quả không có "$". Tối đa 8 dòng, mỗi dòng tối đa 34 ký tự.
 - "stock": cảnh minh hoạ. text = một câu ngắn trên màn hình (tối đa 8 từ). icons = [1 icon minh hoạ].
+- "stick": cảnh người que (chỉ dùng khi thể loại yêu cầu). text = tiêu đề nhỏ (có thể rỗng); actors = 1–2 nhân vật, mỗi nhân vật có name (ngắn, ví dụ "Dev mới", "Senior", "Sếp"), pose (stand, point, think, shrug, wave, laptop, celebrate, facepalm, run), mood (neutral, happy, sad, angry, surprised, confused), say (câu trong bóng thoại, tối đa 10 từ, có thể rỗng); icons = [0–1 đạo cụ minh hoạ, ví dụ "docker", "server", "bug"]. Với loại cảnh khác, actors = [].
 - "outro": cảnh kết. text = lời kêu gọi ngắn.
 
 Cho video sinh động:
