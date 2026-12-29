@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 base=$(grep -m1 '"version"' desktop/src-tauri/tauri.conf.json | sed -E 's/.*"([0-9]+)\.([0-9]+)\.[0-9]+".*/\1.\2/')
-v="$base.${GITHUB_RUN_NUMBER:-0}"
+# +100: workflow "Build & release" đếm lại từ 1, cộng thêm để luôn lớn hơn các bản đã phát hành (0.2.1)
+v="$base.$((100 + ${GITHUB_RUN_NUMBER:-0}))"
 echo "Phiên bản $v"
 sed -i.bak -E "s/\"version\": \"[0-9.]+\"/\"version\": \"$v\"/" desktop/src-tauri/tauri.conf.json
 sed -i.bak -E "s/^version = \"[0-9.]+\"/version = \"$v\"/" desktop/src-tauri/Cargo.toml
