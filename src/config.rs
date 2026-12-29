@@ -1,0 +1,229 @@
+//! Cấu hình app (config.toml trong thư mục dữ liệu). Mọi mục đều có giá trị mặc định.
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const DEFAULT_TOML: &str = include_str!("../config.example.toml");
+
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub channel: Channel,
+    #[serde(default)]
+    pub models: Models,
+    /// Nhà cung cấp AI chuẩn OpenAI (Gemini, Groq, OpenRouter, LM Studio, Ollama…), thử theo thứ tự trước Claude
+    #[serde(default)]
+    pub llm: Vec<LlmProvider>,
+    #[serde(default)]
+    pub voice: VoiceCfg,
+    #[serde(default)]
+    pub video: VideoCfg,
+    #[serde(default)]
+    pub stock: StockCfg,
+    #[serde(default)]
+    pub tools: Tools,
+    #[serde(default)]
+    pub secrets: Secrets,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct LlmProvider {
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    /// "auto" = tự chọn model phù hợp từ danh sách của nhà cung cấp
+    #[serde(default = "d_auto")]
+    pub model: String,
+    #[serde(default = "d_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Channel {
+    /// Tên kênh (hiện ở màn hình kết)
+    pub name: String,
+    /// @handle in mờ trên video, ví dụ "@hoidanit"
+    pub handle: String,
+    pub language: String,
+    /// Mô tả ngắn người xem của kênh, AI dùng để chọn giọng văn
+    pub audience: String,
+    /// Câu kêu gọi cuối video
+    pub cta: String,
+}
+
+impl Default for Channel {
+    fn default() -> Self {
+        Self {
+            name: "Kênh của tôi".into(),
+            handle: String::new(),
+            language: "Tiếng Việt".into(),
+            audience: "Người đi làm và sinh viên quan tâm công nghệ".into(),
+            cta: "Follow để xem thêm mẹo IT mỗi ngày".into(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Models {
+    /// Model Claude viết kịch bản
+    pub writer: String,
+    /// low | medium | high
+    pub effort: String,
+    /// Dùng Claude khi các nhà miễn phí lỗi hoặc hết lượt
+    pub use_claude: bool,
+}
+
+impl Default for Models {
+    fn default() -> Self {
+        Self { writer: "claude-opus-5-5".into(), effort: "medium".into(), use_claude: true }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct VoiceCfg {
+    /// "edge" (Microsoft Edge TTS, miễn phí)
+    pub provider: String,
+    pub voice: String,
+    /// Tốc độ đọc, ví dụ "+10%"
+    pub rate: String,
+    /// Cao độ, ví dụ "+0Hz"
+    pub pitch: String,
+}
+
+impl Default for VoiceCfg {
+    fn default() -> Self {
+        Self { provider: "edge".into(), voice: "vi-VN-HoaiMyNeural".into(), rate: "+10%".into(), pitch: "+0Hz".into() }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct VideoCfg {
+    /// Độ dài mục tiêu (giây)
+    pub target_seconds: u32,
+    /// Màu nhấn (chữ highlight, viền)
+    pub accent: String,
+    /// Màu nền (gradient từ → tới)
+    pub bg_from: String,
+    pub bg_to: String,
+    /// Màu chữ phụ đề đang đọc
+    pub sub_highlight: String,
+    /// File nhạc nền (mp3/m4a) hoặc thư mục nhạc (chọn ngẫu nhiên). Trống = không nhạc
+    pub music: String,
+    /// Âm lượng nhạc nền 0–1 (tự giảm khi có giọng đọc)
+    pub music_volume: f32,
+    /// Số từ tối đa mỗi cụm phụ đề
+    pub sub_words: usize,
+    /// Bộ mã hoá: "auto" (phần cứng nếu có) | "libx264"
+    pub encoder: String,
+}
+
+impl Default for VideoCfg {
+    fn default() -> Self {
+        Self {
+            target_seconds: 45,
+            accent: "#a78bfa".into(),
+            bg_from: "#0f0c29".into(),
+            bg_to: "#1e1b4b".into(),
+            sub_highlight: "#facc15".into(),
+            music: String::new(),
+            music_volume: 0.15,
+            sub_words: 3,
+            encoder: "auto".into(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct StockCfg {
+    /// Lấy video/ảnh nền từ Pexels (cần pexels_api_key, miễn phí)
+    pub enabled: bool,
+    /// Ưu tiên video (true) hay ảnh (false)
+    pub prefer_video: bool,
+}
+
+impl Default for StockCfg {
+    fn default() -> Self {
+        Self { enabled: true, prefer_video: true }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(default)]
+pub struct Tools {
+    /// Đường dẫn ffmpeg; trống = tự tìm
+    pub ffmpeg: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(default)]
+pub struct Secrets {
+    pub anthropic_api_key: String,
+    pub pexels_api_key: String,
+}
+
+fn d_auto() -> String {
+    "auto".into()
+}
+fn d_true() -> bool {
+    true
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        let raw = std::fs::read_to_string(path).with_context(|| format!("Không đọc được file cấu hình {}", path.display()))?;
+        let mut cfg: Config = toml::from_str(&raw).context("config.toml sai định dạng")?;
+        let env = |k: &str, v: &mut String| {
+            if let Ok(x) = std::env::var(k) {
+                if !x.is_empty() {
+                    *v = x;
+                }
+            }
+        };
+        env("ANTHROPIC_API_KEY", &mut cfg.secrets.anthropic_api_key);
+        env("PEXELS_API_KEY", &mut cfg.secrets.pexels_api_key);
+        Ok(cfg)
+    }
+
+    /// Đọc cấu hình; chưa có file thì tạo cấu hình mặc định
+    pub fn load_or_default(path: &Path) -> Result<Self> {
+        if path.exists() {
+            return Self::load(path);
+        }
+        let cfg: Config = toml::from_str(DEFAULT_TOML)?;
+        cfg.save(path)?;
+        Ok(cfg)
+    }
+
+    /// Ghi cấu hình ra TOML (chỉ chủ máy đọc được trên macOS/Linux)
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = format!("# Tạo bởi ShortPilot — sửa trong app\n{}", toml::to_string_pretty(self)?);
+        std::fs::write(path, text)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_parses() {
+        let c: Config = toml::from_str(DEFAULT_TOML).unwrap();
+        assert_eq!(c.voice.voice, "vi-VN-HoaiMyNeural");
+        assert!(c.video.target_seconds >= 15);
+    }
+}

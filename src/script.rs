@@ -1,0 +1,216 @@
+//! Bước 1: chủ đề → kịch bản video (danh sách cảnh), theo template của từng thể loại.
+use crate::claude::Ask;
+use crate::config::Config;
+use crate::llm::Llm;
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Script {
+    pub title: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default)]
+    pub hashtags: Vec<String>,
+    pub scenes: Vec<Scene>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Scene {
+    /// hook | bullets | code | terminal | stock | outro
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Lời đọc
+    pub narration: String,
+    /// Chữ chính trên màn hình
+    #[serde(default)]
+    pub text: String,
+    /// Gạch đầu dòng hoặc dòng terminal
+    #[serde(default)]
+    pub items: Vec<String>,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub lang: String,
+    /// Từ khoá tiếng Anh tìm video nền
+    #[serde(default)]
+    pub keywords: String,
+}
+
+pub const SCENE_KINDS: [&str; 6] = ["hook", "bullets", "code", "terminal", "stock", "outro"];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Template {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    /// false = sắp có (chưa dùng được)
+    pub ready: bool,
+    #[serde(skip)]
+    pub guide: &'static str,
+}
+
+pub fn templates() -> Vec<Template> {
+    vec![
+        Template { id: "it_explain", group: "IT", name: "Giải thích khái niệm", description: "API, Docker, cache… giải thích bằng ví dụ đời thường", ready: true, guide: include_str!("prompts/it_explain.md") },
+        Template { id: "it_tips", group: "IT", name: "Mẹo / lệnh hay", description: "Lệnh terminal, phím tắt, mẹo code dùng được ngay", ready: true, guide: include_str!("prompts/it_tips.md") },
+        Template { id: "it_mistake", group: "IT", name: "Lỗi hay gặp", description: "Code sai → vì sao sai → code đúng", ready: true, guide: include_str!("prompts/it_mistake.md") },
+        Template { id: "it_news", group: "IT", name: "Tin công nghệ nhanh", description: "Tóm tắt tin công nghệ từ nội dung bạn dán vào", ready: true, guide: include_str!("prompts/it_news.md") },
+        Template { id: "aff_review", group: "Bán hàng", name: "Review sản phẩm affiliate", description: "Sắp có (giai đoạn 2)", ready: false, guide: "" },
+        Template { id: "drama_story", group: "Drama", name: "Phim ngắn / drama", description: "Sắp có (giai đoạn 3)", ready: false, guide: "" },
+    ]
+}
+
+pub fn template(id: &str) -> Result<Template> {
+    match templates().into_iter().find(|t| t.id == id) {
+        Some(t) if t.ready => Ok(t),
+        Some(t) => bail!("Thể loại \"{}\" chưa làm xong", t.name),
+        None => bail!("Không có thể loại {id}"),
+    }
+}
+
+/// Số từ lời đọc ứng với số giây (giọng Edge tiếng Việt tốc độ +10% đọc khoảng 3 từ/giây)
+pub fn words_for(seconds: u32) -> u32 {
+    (seconds as f32 * 3.0).round() as u32
+}
+
+fn schema() -> Value {
+    let s = json!({"type": "string"});
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "caption", "hashtags", "scenes"],
+        "properties": {
+            "title": s,
+            "caption": s,
+            "hashtags": {"type": "array", "items": s},
+            "scenes": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords"],
+                    "properties": {
+                        "type": {"type": "string", "enum": SCENE_KINDS},
+                        "narration": s,
+                        "text": s,
+                        "items": {"type": "array", "items": s},
+                        "code": s,
+                        "lang": s,
+                        "keywords": s
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn system_prompt(cfg: &Config, t: &Template, seconds: u32) -> String {
+    let base = include_str!("prompts/system.md")
+        .replace("{channel}", &cfg.channel.name)
+        .replace("{audience}", &cfg.channel.audience)
+        .replace("{language}", &cfg.channel.language)
+        .replace("{cta}", &cfg.channel.cta)
+        .replace("{words}", &words_for(seconds).to_string())
+        .replace("{seconds}", &seconds.to_string());
+    format!("{base}\n{}", t.guide)
+}
+
+/// Gọi AI viết kịch bản. Trả về (kịch bản, tên nhà cung cấp AI)
+pub async fn write(llm: &Llm, cfg: &Config, template_id: &str, topic: &str, seconds: u32, previous: Option<(&Script, &str)>) -> Result<(Script, String)> {
+    let t = template(template_id)?;
+    let system = system_prompt(cfg, &t, seconds);
+    let mut user = format!("Chủ đề: {}\n\nViết kịch bản theo đúng schema JSON.", topic.trim());
+    if let Some((old, note)) = previous {
+        user += &format!(
+            "\n\nĐây là bản trước:\n{}\n\nViết lại theo góp ý sau (giữ những gì không bị góp ý): {}",
+            serde_json::to_string_pretty(old)?,
+            if note.trim().is_empty() { "hay hơn, hook mạnh hơn" } else { note.trim() }
+        );
+    }
+    let (v, provider) = llm
+        .ask_json(Ask { model: &cfg.models.writer, system: &system, user, effort: &cfg.models.effort, schema: Some(schema()), tools: None })
+        .await?;
+    let script: Script = serde_json::from_value(v).map_err(|e| anyhow::anyhow!("Kịch bản sai định dạng từ {provider}: {e}"))?;
+    Ok((normalize(script, cfg), provider))
+}
+
+/// Sửa các lỗi nhỏ AI hay mắc: loại cảnh lạ, cảnh rỗng, hashtag thiếu #, thiếu outro
+pub fn normalize(mut s: Script, cfg: &Config) -> Script {
+    s.scenes.retain(|sc| !sc.narration.trim().is_empty());
+    for sc in &mut s.scenes {
+        sc.kind = sc.kind.trim().to_lowercase();
+        if !SCENE_KINDS.contains(&sc.kind.as_str()) {
+            sc.kind = if !sc.code.trim().is_empty() { "code".into() } else if !sc.items.is_empty() { "bullets".into() } else { "stock".into() };
+        }
+        if sc.kind == "code" && sc.code.trim().is_empty() {
+            sc.kind = "stock".into();
+        }
+        if (sc.kind == "bullets" || sc.kind == "terminal") && sc.items.is_empty() {
+            sc.kind = "stock".into();
+        }
+        sc.narration = sc.narration.trim().to_string();
+        sc.items.retain(|i| !i.trim().is_empty());
+    }
+    if let Some(first) = s.scenes.first_mut() {
+        if first.kind != "hook" && first.kind != "code" && first.kind != "terminal" {
+            first.kind = "hook".into();
+        }
+        if first.text.trim().is_empty() {
+            first.text = s.title.clone();
+        }
+    }
+    if s.scenes.last().is_some_and(|l| l.kind != "outro") {
+        s.scenes.push(Scene { kind: "outro".into(), narration: cfg.channel.cta.clone(), text: cfg.channel.cta.clone(), ..Default::default() });
+    }
+    s.hashtags = s
+        .hashtags
+        .iter()
+        .map(|h| h.trim().replace(' ', ""))
+        .filter(|h| !h.is_empty() && h != "#")
+        .map(|h| if h.starts_with('#') { h } else { format!("#{h}") })
+        .collect();
+    s
+}
+
+impl Script {
+    /// Nội dung đăng bài: caption + hashtag
+    pub fn post_text(&self) -> String {
+        format!("{}\n\n{}", self.caption.trim(), self.hashtags.join(" ")).trim().to_string()
+    }
+    pub fn word_count(&self) -> usize {
+        self.scenes.iter().map(|s| s.narration.split_whitespace().count()).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_fixes_common_mistakes() {
+        let s = Script {
+            title: "Docker là gì".into(),
+            hashtags: vec!["docker".into(), "#IT".into(), " ".into()],
+            scenes: vec![
+                Scene { kind: "intro".into(), narration: "Bạn đã bao giờ…".into(), ..Default::default() },
+                Scene { kind: "code".into(), narration: "Đây là".into(), ..Default::default() },
+                Scene { kind: "bullets".into(), narration: "".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let n = normalize(s, &Config::default());
+        assert_eq!(n.scenes[0].kind, "hook");
+        assert_eq!(n.scenes[0].text, "Docker là gì");
+        assert_eq!(n.scenes[1].kind, "stock");
+        assert_eq!(n.scenes.last().unwrap().kind, "outro");
+        assert_eq!(n.hashtags, vec!["#docker", "#IT"]);
+    }
+
+    #[test]
+    fn schema_lists_all_kinds() {
+        assert_eq!(schema()["properties"]["scenes"]["items"]["properties"]["type"]["enum"].as_array().unwrap().len(), 6);
+    }
+}

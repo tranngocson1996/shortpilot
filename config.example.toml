@@ -1,0 +1,52 @@
+# ShortPilot — cấu hình. Sửa trong app (Cài đặt) hoặc trực tiếp file này.
+
+[channel]
+name = "Kênh của tôi"
+handle = ""                      # ví dụ "@hoidanit" — in mờ trên video
+language = "Tiếng Việt"
+audience = "Người đi làm và sinh viên quan tâm công nghệ"
+cta = "Follow để xem thêm mẹo IT mỗi ngày"
+
+[models]
+writer = "claude-opus-5-5"       # model Claude viết kịch bản
+effort = "medium"                # low | medium | high
+use_claude = true                # dùng Claude khi các nhà miễn phí lỗi/hết lượt
+
+[voice]
+provider = "edge"                # Microsoft Edge TTS (miễn phí)
+voice = "vi-VN-HoaiMyNeural"     # hoặc vi-VN-NamMinhNeural
+rate = "+10%"
+pitch = "+0Hz"
+
+[video]
+target_seconds = 45
+accent = "#a78bfa"
+bg_from = "#0f0c29"
+bg_to = "#1e1b4b"
+sub_highlight = "#facc15"
+music = ""                       # file nhạc hoặc thư mục nhạc (chọn ngẫu nhiên)
+music_volume = 0.15
+sub_words = 3
+encoder = "auto"
+
+[stock]
+enabled = true                   # cần pexels_api_key (miễn phí tại pexels.com/api)
+prefer_video = true
+
+[tools]
+ffmpeg = ""                      # trống = tự tìm
+
+[secrets]
+anthropic_api_key = ""
+pexels_api_key = ""
+
+# Nhà cung cấp AI miễn phí (chuẩn OpenAI), thử theo thứ tự trước Claude:
+# [[llm]]
+# name = "LM Studio"
+# base_url = "http://localhost:1234/v1"
+# model = "auto"
+#
+# [[llm]]
+# name = "Gemini"
+# base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+# api_key = ""
