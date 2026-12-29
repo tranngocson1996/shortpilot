@@ -1,0 +1,59 @@
+# Phát hành ShortPilot (macOS + Windows) lên repo công khai shortpilot-releases; app đã cài tự cập nhật.
+# Tự chạy mỗi lần push code lên main, hoặc bấm tay: Actions → Release desktop app → Run workflow.
+# Tinh chỉnh build (phiên bản, tốc độ) nằm ở desktop/ci/prepare.sh — sửa script đó, không cần sửa file này.
+name: Build & release
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "desktop/**", "Cargo.toml", "Cargo.lock"]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --bundles app,dmg
+          - os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chuẩn bị (phiên bản, tăng tốc)
+        shell: bash
+        run: bash desktop/ci/prepare.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.os }}
+          cache-on-failure: true
+          cache-all-crates: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop/src-tauri
+          tauriScript: cargo tauri
+          args: ${{ matrix.args }}
+          owner: tranngocson1996
+          repo: shortpilot-releases
+          releaseCommitish: main
+          tagName: v__VERSION__
+          releaseName: ShortPilot v__VERSION__
+          releaseBody: "Bản cập nhật ShortPilot. Đã cài app: mở app → Cập nhật ngay. Chưa cài: tải -setup.exe (Windows) hoặc .dmg (Mac) bên dưới."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
