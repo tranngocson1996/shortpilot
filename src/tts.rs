@@ -27,7 +27,10 @@ pub struct Word {
 }
 
 pub struct Speech {
-    pub mp3: Vec<u8>,
+    /// âm thanh (mp3 với Edge, wav với Google)
+    pub audio: Vec<u8>,
+    /// đuôi file: "mp3" | "wav"
+    pub ext: &'static str,
     pub words: Vec<Word>,
     /// mốc từng câu (text = câu)
     pub sentences: Vec<Word>,
@@ -101,37 +104,45 @@ fn chunks(text: &str, max: usize) -> Vec<String> {
         .collect()
 }
 
-/// Đọc văn bản thành mp3 + mốc thời gian từng câu và từng từ.
-/// Lưu ý: máy chủ Edge chỉ cho khoảng 4 lần đọc liên tiếp mỗi IP, nên gom cả kịch bản vào 1 lần gọi.
-pub async fn speak(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<Speech> {
-    let mut mp3 = vec![];
-    let mut sentences: Vec<Word> = vec![];
-    for part in chunks(text, 3000) {
-        let offset = mp3.len() as f64 / BYTES_PER_SEC;
-        let mut last_err = anyhow!("không rõ");
-        let mut done = false;
-        for attempt in 0..6 {
-            match speak_once(&part, voice, rate, pitch).await {
-                Ok((audio, ss)) => {
-                    sentences.extend(ss.into_iter().map(|w| Word {
-                        text: w.text,
-                        start: w.start + offset,
-                        end: w.end + offset,
-                    }));
-                    mp3.extend(audio);
-                    done = true;
-                    break;
-                }
-                Err(e) => {
-                    tracing::warn!("Edge TTS lỗi (lần {}): {e:#}", attempt + 1);
-                    last_err = e;
-                    tokio::time::sleep(Duration::from_secs([1, 3, 6, 10, 15, 20][attempt])).await;
+/// Đọc 1 đoạn (≤ 3000 byte), thử lại tối đa `attempts` lần với thời gian chờ tăng dần
+async fn speak_retry(
+    part: &str,
+    voice: &str,
+    rate: &str,
+    pitch: &str,
+    attempts: usize,
+) -> Result<(Vec<u8>, Vec<Word>)> {
+    const WAIT: [u64; 10] = [1, 2, 4, 6, 8, 10, 15, 20, 25, 30];
+    let mut last_err = anyhow!("không rõ");
+    for attempt in 0..attempts {
+        match speak_once(part, voice, rate, pitch).await {
+            Ok(x) => return Ok(x),
+            Err(e) => {
+                tracing::warn!("Edge TTS lỗi (lần {}): {e:#}", attempt + 1);
+                last_err = e;
+                if attempt + 1 < attempts {
+                    tokio::time::sleep(Duration::from_secs(WAIT[attempt.min(WAIT.len() - 1)]))
+                        .await;
                 }
             }
         }
-        if !done {
-            return Err(last_err.context("Edge TTS không đọc được"));
-        }
+    }
+    Err(last_err
+        .context("Edge TTS không đọc được (máy chủ Microsoft đang chập chờn, thử lại sau ít phút)"))
+}
+
+/// Ghép nhiều đoạn đã đọc: nối mp3 (cùng định dạng CBR) và dời mốc câu theo độ dài phía trước
+fn join_parts(parts: Vec<(Vec<u8>, Vec<Word>)>, text: &str) -> Speech {
+    let mut mp3 = vec![];
+    let mut sentences: Vec<Word> = vec![];
+    for (audio, ss) in parts {
+        let offset = mp3.len() as f64 / BYTES_PER_SEC;
+        sentences.extend(ss.into_iter().map(|w| Word {
+            text: w.text,
+            start: w.start + offset,
+            end: w.end + offset,
+        }));
+        mp3.extend(audio);
     }
     let duration = mp3.len() as f64 / BYTES_PER_SEC;
     let mut words: Vec<Word> = sentences
@@ -141,12 +152,66 @@ pub async fn speak(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<S
     if words.is_empty() {
         words = estimate_words(text, duration);
     }
-    Ok(Speech {
-        mp3,
+    Speech {
+        audio: mp3,
+        ext: "mp3",
         words,
         sentences,
         duration,
-    })
+    }
+}
+
+/// Đọc bằng nhà cung cấp hợp với tên giọng (Google: "vi-VN-Wavenet-D", Edge: "vi-VN-NamMinhNeural")
+pub async fn speak_any(
+    http: &reqwest::Client,
+    google_key: &str,
+    text: &str,
+    voice: &str,
+    rate: &str,
+    pitch: &str,
+) -> Result<Speech> {
+    if crate::google_tts::is_google_voice(voice) {
+        crate::google_tts::speak(http, google_key, text, voice, rate).await
+    } else {
+        speak(text, voice, rate, pitch).await
+    }
+}
+
+/// Đọc văn bản thành mp3 + mốc thời gian từng câu và từng từ (Edge TTS)
+pub async fn speak(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<Speech> {
+    let mut parts = vec![];
+    for part in chunks(text, 3000) {
+        parts.push(speak_retry(&part, voice, rate, pitch, 10).await?);
+    }
+    Ok(join_parts(parts, text))
+}
+
+/// Đọc cả kịch bản: thử 1 lần gọi cho cả bài (ít bị máy chủ giới hạn nhất);
+/// lỗi liên tục thì đọc từng cảnh (đoạn ngắn) rồi ghép lại.
+pub async fn speak_scenes(
+    texts: &[String],
+    voice: &str,
+    rate: &str,
+    pitch: &str,
+) -> Result<Speech> {
+    let full = texts.join(" ");
+    if full.len() <= 3000 {
+        match speak_retry(&full, voice, rate, pitch, 3).await {
+            Ok(x) => return Ok(join_parts(vec![x], &full)),
+            Err(_) => tracing::warn!("Đọc cả bài không được, chuyển sang đọc từng cảnh"),
+        }
+    }
+    let mut parts = vec![];
+    for (i, t) in texts.iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+        tracing::info!("Giọng đọc cảnh {}/{}", i + 1, texts.len());
+        for part in chunks(t, 3000) {
+            parts.push(speak_retry(&part, voice, rate, pitch, 8).await?);
+        }
+    }
+    Ok(join_parts(parts, &full))
 }
 
 /// Chia khoảng [start, end] cho các từ trong `text` theo độ dài từng từ

@@ -4,6 +4,7 @@ use crate::ffmpeg::{concat_line, write_image_list, Ff};
 use crate::llm::Llm;
 use crate::project::Project;
 use crate::scene::{self, Look};
+use crate::sfx::{self, Sfx};
 use crate::stock::{Media, Pexels};
 use crate::tts::{self, Word};
 use crate::{script, Engine};
@@ -68,12 +69,23 @@ impl Engine {
     }
 
     /// Tạo dự án mới và nhờ AI viết kịch bản
-    pub async fn new_project(&self, topic: &str, template: &str, seconds: u32) -> Result<Project> {
+    pub async fn new_project(
+        &self,
+        topic: &str,
+        template: &str,
+        seconds: u32,
+        voice: Option<String>,
+    ) -> Result<Project> {
         if topic.trim().is_empty() {
             bail!("Chưa nhập chủ đề");
         }
-        script::template(template)?;
+        let t = script::template(template)?;
         let mut p = Project::new(topic, template, seconds);
+        p.voice = Some(
+            voice
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| t.voice.to_string()),
+        );
         tracing::info!("Đang viết kịch bản: {}", p.topic);
         let (sc, provider) =
             script::write(&self.llm, &self.cfg, template, topic, seconds, None).await?;
@@ -148,7 +160,11 @@ impl Engine {
             }
         }
         let n = sc.scenes.len();
-        let v = &self.cfg.voice;
+        let mut vcfg = self.cfg.voice.clone();
+        if let Some(pv) = p.voice.as_ref().filter(|x| !x.trim().is_empty()) {
+            vcfg.voice = pv.clone();
+        }
+        let v = &vcfg;
 
         // 1. Giọng đọc: đọc cả kịch bản trong 1 lần gọi, rồi dùng mốc câu để cắt cảnh
         tracing::info!("Tạo giọng đọc ({} cảnh)", n);
@@ -159,24 +175,51 @@ impl Engine {
             .collect();
         let full = texts.join(" ");
         let key = short_hash(&[&v.voice, &v.rate, &v.pitch, &full]);
-        let mp3 = work.join(format!("voice-{key}.mp3"));
         let sj = work.join(format!("voice-{key}.json"));
-        let (audio_dur, sentences): (f64, Vec<Word>) = if mp3.exists() && sj.exists() {
-            (
-                std::fs::metadata(&mp3)?.len() as f64 / 6000.0,
-                serde_json::from_str(&std::fs::read_to_string(&sj)?)?,
-            )
-        } else {
-            let sp = tts::speak(&full, &v.voice, &v.rate, &v.pitch).await?;
-            let sents = if sp.sentences.is_empty() {
-                tts::estimate_words(&full, sp.duration)
-            } else {
-                sp.sentences
-            };
-            std::fs::write(&mp3, &sp.mp3)?;
-            std::fs::write(&sj, serde_json::to_string(&sents)?)?;
-            (sp.duration, sents)
+        // cache: {"ext": "mp3", "duration": 12.3, "sentences": [...]}
+        let cached: Option<(String, f64, Vec<Word>)> = std::fs::read_to_string(&sj)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| {
+                Some((
+                    v["ext"].as_str()?.to_string(),
+                    v["duration"].as_f64()?,
+                    serde_json::from_value(v["sentences"].clone()).ok()?,
+                ))
+            })
+            .filter(|(ext, _, _)| work.join(format!("voice-{key}.{ext}")).exists());
+        let (audio_path, audio_dur, sentences) = match cached {
+            Some((ext, d, ss)) => (work.join(format!("voice-{key}.{ext}")), d, ss),
+            None => {
+                let sp = if crate::google_tts::is_google_voice(&v.voice) {
+                    crate::google_tts::speak(
+                        &self.http,
+                        &self.cfg.secrets.google_tts_key,
+                        &full,
+                        &v.voice,
+                        &v.rate,
+                    )
+                    .await?
+                } else {
+                    tts::speak_scenes(&texts, &v.voice, &v.rate, &v.pitch).await?
+                };
+                let sents = if sp.sentences.is_empty() {
+                    tts::estimate_words(&full, sp.duration)
+                } else {
+                    sp.sentences
+                };
+                let path = work.join(format!("voice-{key}.{}", sp.ext));
+                std::fs::write(&path, &sp.audio)?;
+                std::fs::write(
+                    &sj,
+                    serde_json::to_string(
+                        &serde_json::json!({"ext": sp.ext, "duration": sp.duration, "sentences": sents}),
+                    )?,
+                )?;
+                (path, sp.duration, sents)
+            }
         };
+        let mp3 = audio_path;
         let starts = scene_starts(&texts, &sentences, audio_dur);
         let mut cuts: Vec<f64> = vec![0.0];
         for st in starts.iter().skip(1) {
@@ -254,15 +297,30 @@ impl Engine {
             handle: self.cfg.channel.handle.clone(),
             channel: self.cfg.channel.name.clone(),
         };
+        // icon minh hoạ (logo công nghệ / biểu tượng)
+        let names: Vec<String> = sc.scenes.iter().flat_map(|x| x.icons.clone()).collect();
+        if !names.is_empty() {
+            tracing::info!("Tải icon minh hoạ ({})", names.len());
+        }
+        let icons = crate::icons::fetch_all(&self.http, &names, &self.data_dir.join("icons")).await;
+        let mut events: Vec<(f64, Sfx)> = vec![(0.0, Sfx::Boom)];
         let bg = work.join("bg.png");
         scene::render_png(&scene::background_svg(&look), scene::W, scene::H, &bg)?;
         let mut segs = String::from("ffconcat version 1.0\n");
         for (i, scn) in sc.scenes.iter().enumerate() {
             tracing::info!("Dựng cảnh {}/{n} ({})", i + 1, scn.kind);
             let d = durs[i];
-            let frames = scene::overlay_frames(scn, &look, media[i].is_some(), d, &work, i)?;
+            let sf = scene::overlay_frames(scn, &look, media[i].is_some(), d, &work, i, &icons)?;
             let list = work.join(format!("ov-{i:02}.txt"));
-            write_image_list(&list, &frames)?;
+            write_image_list(&list, &sf.frames)?;
+            let start = cuts[i];
+            if i > 0 {
+                events.push(((start - 0.18).max(0.0), Sfx::Whoosh));
+            }
+            if scn.kind == "outro" {
+                events.push((start + 0.15, Sfx::Ding));
+            }
+            events.extend(sf.events.into_iter().map(|(t, e)| (start + t, e)));
             let seg = work.join(format!("seg-{i:02}.mp4"));
             ff.run(&segment_args(&bg, media[i].as_ref(), &list, d, &seg))
                 .await?;
@@ -296,24 +354,45 @@ impl Engine {
         let subs_list = work.join("subs.txt");
         write_image_list(&subs_list, &subs)?;
 
-        // 6. Xuất video cuối
+        // 6. Hiệu ứng âm thanh
+        let sfx_wav = work.join("sfx.wav");
+        let has_sfx = if self.cfg.video.sfx {
+            tracing::info!("Ghép hiệu ứng âm thanh ({} tiếng)", events.len());
+            let files = sfx::ensure(&ff, &self.data_dir).await?;
+            sfx::build_track(
+                &ff,
+                &files,
+                &events,
+                total,
+                self.cfg.video.sfx_volume,
+                &sfx_wav,
+            )
+            .await?
+        } else {
+            false
+        };
+
+        // 7. Xuất video cuối
         tracing::info!("Xuất video ({total:.1} giây)");
         let out = dir.join("video.mp4");
         let music = pick_music(&self.cfg);
         let enc = ff.encoder_args(&self.cfg.video.encoder).await;
+        let mix = Mix {
+            music: music.as_deref(),
+            music_vol: self.cfg.video.music_volume,
+            sfx: has_sfx.then_some(sfx_wav.as_path()),
+            progress: self
+                .cfg
+                .video
+                .progress_bar
+                .then(|| look.accent.trim_start_matches('#').to_string()),
+        };
         ff.run(&final_args(
-            &segs_list,
-            &voice,
-            &subs_list,
-            music.as_deref(),
-            self.cfg.video.music_volume,
-            total,
-            &enc,
-            &out,
+            &segs_list, &voice, &subs_list, &mix, total, &enc, &out,
         ))
         .await?;
 
-        // 7. Ảnh bìa + nội dung đăng bài
+        // 8. Ảnh bìa + nội dung đăng bài
         let cover = dir.join("cover.jpg");
         let _ = ff
             .run(&[
@@ -481,13 +560,19 @@ fn segment_args(
     a
 }
 
-#[allow(clippy::too_many_arguments)]
+pub struct Mix<'a> {
+    music: Option<&'a Path>,
+    music_vol: f32,
+    sfx: Option<&'a Path>,
+    /// màu thanh tiến độ (hex không có #)
+    progress: Option<String>,
+}
+
 fn final_args(
     segs: &Path,
     voice: &Path,
     subs: &Path,
-    music: Option<&Path>,
-    music_vol: f32,
+    mix: &Mix,
     total: f64,
     enc: &[String],
     out: &Path,
@@ -509,22 +594,64 @@ fn final_args(
         subs.to_string_lossy().to_string(),
     ];
     let st = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
-    let audio = if let Some(m) = music {
+    let mut next = 3;
+    let music_idx = mix.music.map(|m| {
         a.extend([
             s("-stream_loop"),
             s("-1"),
             s("-i"),
             m.to_string_lossy().to_string(),
         ]);
-        format!(
-            "[1:a]{st},asplit=2[vo][sc];[3:a]{st},volume={music_vol:.2}[m];[m][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=350[md];[vo][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,{st}[a]"
-        )
+        next += 1;
+        next - 1
+    });
+    let sfx_idx = mix.sfx.map(|f| {
+        a.extend([s("-i"), f.to_string_lossy().to_string()]);
+        next += 1;
+        next - 1
+    });
+    // giọng (+ nhạc nền tự giảm khi có giọng) + hiệu ứng → chuẩn âm lượng -14 LUFS
+    let mut fc = String::new();
+    let mut parts: Vec<String> = vec![];
+    match music_idx {
+        Some(mi) => {
+            fc += &format!(
+                "[1:a]{st},asplit=2[vo][sc];[{mi}:a]{st},volume={:.2}[m];[m][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=350[md];",
+                mix.music_vol
+            );
+            parts.push("[vo]".into());
+            parts.push("[md]".into());
+        }
+        None => {
+            fc += &format!("[1:a]{st}[vo];");
+            parts.push("[vo]".into());
+        }
+    }
+    if let Some(si) = sfx_idx {
+        fc += &format!("[{si}:a]{st}[fx];");
+        parts.push("[fx]".into());
+    }
+    let audio = if parts.len() == 1 {
+        format!("{fc}[vo]loudnorm=I=-14:TP=-1.5:LRA=11,{st}[a]")
     } else {
-        format!("[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,{st}[a]")
+        format!(
+            "{fc}{}amix=inputs={}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,{st}[a]",
+            parts.join(""),
+            parts.len()
+        )
     };
+    let mut video = format!(
+        "[2:v]format=rgba,fps={FPS}[s];[0:v][s]overlay=0:{}:format=auto",
+        scene::SUB_Y
+    );
+    if let Some(color) = &mix.progress {
+        // thanh tiến độ mảnh chạy từ trái sang phải ở mép trên
+        video += &format!("[vs];color=c=0x{color}:s=1080x10:r={FPS}[pb];[vs][pb]overlay=x='-w+W*t/{total:.3}':y=0:shortest=1");
+    }
+    video += ",format=yuv420p[v]";
     a.extend([
         s("-filter_complex"),
-        format!("[2:v]format=rgba,fps={FPS}[s];[0:v][s]overlay=0:{}:format=auto,format=yuv420p[v];{audio}", scene::SUB_Y),
+        format!("{video};{audio}"),
         s("-map"),
         s("[v]"),
         s("-map"),

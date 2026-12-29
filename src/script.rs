@@ -18,7 +18,7 @@ pub struct Script {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Scene {
-    /// hook | bullets | code | terminal | stock | outro
+    /// hook | bullets | diagram | compare | code | terminal | stock | outro
     #[serde(rename = "type")]
     pub kind: String,
     /// Lời đọc
@@ -36,9 +36,14 @@ pub struct Scene {
     /// Từ khoá tiếng Anh tìm video nền
     #[serde(default)]
     pub keywords: String,
+    /// Icon minh hoạ: logo công nghệ ("docker", "python") hoặc biểu tượng chung ("server", "database")
+    #[serde(default)]
+    pub icons: Vec<String>,
 }
 
-pub const SCENE_KINDS: [&str; 6] = ["hook", "bullets", "code", "terminal", "stock", "outro"];
+pub const SCENE_KINDS: [&str; 8] = [
+    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "outro",
+];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Template {
@@ -48,9 +53,14 @@ pub struct Template {
     pub description: &'static str,
     /// false = sắp có (chưa dùng được)
     pub ready: bool,
+    /// Giọng đọc hợp với thể loại (người dùng vẫn đổi được)
+    pub voice: &'static str,
     #[serde(skip)]
     pub guide: &'static str,
 }
+
+const MALE: &str = "vi-VN-NamMinhNeural";
+const FEMALE: &str = "vi-VN-HoaiMyNeural";
 
 pub fn templates() -> Vec<Template> {
     vec![
@@ -60,6 +70,7 @@ pub fn templates() -> Vec<Template> {
             name: "Giải thích khái niệm",
             description: "API, Docker, cache… giải thích bằng ví dụ đời thường",
             ready: true,
+            voice: MALE,
             guide: include_str!("prompts/it_explain.md"),
         },
         Template {
@@ -68,6 +79,7 @@ pub fn templates() -> Vec<Template> {
             name: "Mẹo / lệnh hay",
             description: "Lệnh terminal, phím tắt, mẹo code dùng được ngay",
             ready: true,
+            voice: MALE,
             guide: include_str!("prompts/it_tips.md"),
         },
         Template {
@@ -76,6 +88,7 @@ pub fn templates() -> Vec<Template> {
             name: "Lỗi hay gặp",
             description: "Code sai → vì sao sai → code đúng",
             ready: true,
+            voice: MALE,
             guide: include_str!("prompts/it_mistake.md"),
         },
         Template {
@@ -84,6 +97,7 @@ pub fn templates() -> Vec<Template> {
             name: "Tin công nghệ nhanh",
             description: "Tóm tắt tin công nghệ từ nội dung bạn dán vào",
             ready: true,
+            voice: MALE,
             guide: include_str!("prompts/it_news.md"),
         },
         Template {
@@ -92,6 +106,7 @@ pub fn templates() -> Vec<Template> {
             name: "Review sản phẩm affiliate",
             description: "Sắp có (giai đoạn 2)",
             ready: false,
+            voice: FEMALE,
             guide: "",
         },
         Template {
@@ -100,6 +115,7 @@ pub fn templates() -> Vec<Template> {
             name: "Phim ngắn / drama",
             description: "Sắp có (giai đoạn 3)",
             ready: false,
+            voice: FEMALE,
             guide: "",
         },
     ]
@@ -133,7 +149,7 @@ fn schema() -> Value {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords"],
+                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons"],
                     "properties": {
                         "type": {"type": "string", "enum": SCENE_KINDS},
                         "narration": s,
@@ -141,7 +157,8 @@ fn schema() -> Value {
                         "items": {"type": "array", "items": s},
                         "code": s,
                         "lang": s,
-                        "keywords": s
+                        "keywords": s,
+                        "icons": {"type": "array", "items": s}
                     }
                 }
             }
@@ -157,7 +174,7 @@ fn system_prompt(cfg: &Config, t: &Template, seconds: u32) -> String {
         .replace("{cta}", &cfg.channel.cta)
         .replace("{words}", &words_for(seconds).to_string())
         .replace("{seconds}", &seconds.to_string());
-    format!("{base}\n{}", t.guide)
+    format!("{base}\n{}", t.guide).replace("{icons}", &crate::icons::GENERIC.join(", "))
 }
 
 /// Gọi AI viết kịch bản. Trả về (kịch bản, tên nhà cung cấp AI)
@@ -214,9 +231,29 @@ pub fn normalize(mut s: Script, cfg: &Config) -> Script {
         if sc.kind == "code" && sc.code.trim().is_empty() {
             sc.kind = "stock".into();
         }
-        if (sc.kind == "bullets" || sc.kind == "terminal") && sc.items.is_empty() {
+        if (sc.kind == "bullets" || sc.kind == "terminal" || sc.kind == "diagram")
+            && sc.items.is_empty()
+        {
             sc.kind = "stock".into();
         }
+        if sc.kind == "diagram" && sc.items.len() < 2 {
+            sc.kind = "bullets".into();
+        }
+        if sc.kind == "compare" && sc.items.iter().filter(|r| r.contains('|')).count() < 2 {
+            // không đúng dạng "A | B" → chuyển thành gạch đầu dòng
+            sc.kind = if sc.items.is_empty() {
+                "stock".into()
+            } else {
+                "bullets".into()
+            };
+            sc.items = sc.items.iter().map(|r| r.replace('|', "–")).collect();
+        }
+        sc.icons = sc
+            .icons
+            .iter()
+            .map(|i| crate::icons::norm(i))
+            .filter(|i| !i.is_empty())
+            .collect();
         sc.narration = sc.narration.trim().to_string();
         sc.items.retain(|i| !i.trim().is_empty());
     }
@@ -310,7 +347,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            6
+            8
         );
     }
 }

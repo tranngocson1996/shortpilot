@@ -3,11 +3,14 @@ pub mod claude;
 pub mod config;
 pub mod edge_drm;
 pub mod ffmpeg;
+pub mod google_tts;
+pub mod icons;
 pub mod llm;
 pub mod pipeline;
 pub mod project;
 pub mod scene;
 pub mod script;
+pub mod sfx;
 pub mod stock;
 pub mod tts;
 

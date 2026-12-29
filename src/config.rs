@@ -129,6 +129,12 @@ pub struct VideoCfg {
     pub sub_words: usize,
     /// Bộ mã hoá: "auto" (phần cứng nếu có) | "libx264"
     pub encoder: String,
+    /// Hiệu ứng âm thanh (whoosh, pop, gõ phím…)
+    pub sfx: bool,
+    /// Âm lượng hiệu ứng 0–1
+    pub sfx_volume: f32,
+    /// Thanh tiến độ chạy ở mép trên video
+    pub progress_bar: bool,
 }
 
 impl Default for VideoCfg {
@@ -143,6 +149,9 @@ impl Default for VideoCfg {
             music_volume: 0.15,
             sub_words: 3,
             encoder: "auto".into(),
+            sfx: true,
+            sfx_volume: 0.6,
+            progress_bar: true,
         }
     }
 }
@@ -177,6 +186,8 @@ pub struct Tools {
 pub struct Secrets {
     pub anthropic_api_key: String,
     pub pexels_api_key: String,
+    /// Google Cloud Text-to-Speech API key (giọng Google)
+    pub google_tts_key: String,
 }
 
 fn d_auto() -> String {
@@ -200,6 +211,7 @@ impl Config {
         };
         env("ANTHROPIC_API_KEY", &mut cfg.secrets.anthropic_api_key);
         env("PEXELS_API_KEY", &mut cfg.secrets.pexels_api_key);
+        env("GOOGLE_TTS_KEY", &mut cfg.secrets.google_tts_key);
         Ok(cfg)
     }
 
@@ -239,7 +251,7 @@ mod tests {
     #[test]
     fn example_parses() {
         let c: Config = toml::from_str(DEFAULT_TOML).unwrap();
-        assert_eq!(c.voice.voice, "vi-VN-HoaiMyNeural");
+        assert_eq!(c.voice.voice, "vi-VN-NamMinhNeural");
         assert!(c.video.target_seconds >= 15);
     }
 }

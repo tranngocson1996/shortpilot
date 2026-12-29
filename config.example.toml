@@ -14,7 +14,7 @@ use_claude = true                # dùng Claude khi các nhà miễn phí lỗi/
 
 [voice]
 provider = "edge"                # Microsoft Edge TTS (miễn phí)
-voice = "vi-VN-HoaiMyNeural"     # hoặc vi-VN-NamMinhNeural
+voice = "vi-VN-NamMinhNeural"    # giọng nam; nữ: vi-VN-HoaiMyNeural
 rate = "+10%"
 pitch = "+0Hz"
 
@@ -28,6 +28,9 @@ music = ""                       # file nhạc hoặc thư mục nhạc (chọn 
 music_volume = 0.15
 sub_words = 3
 encoder = "auto"
+sfx = true                       # hiệu ứng âm thanh
+sfx_volume = 0.6
+progress_bar = true              # thanh tiến độ ở mép trên
 
 [stock]
 enabled = true                   # cần pexels_api_key (miễn phí tại pexels.com/api)
@@ -39,6 +42,7 @@ ffmpeg = ""                      # trống = tự tìm
 [secrets]
 anthropic_api_key = ""
 pexels_api_key = ""
+google_tts_key = ""                # giọng Google (vi-VN-Wavenet-D…), miễn phí 1 triệu ký tự/tháng
 
 # Nhà cung cấp AI miễn phí (chuẩn OpenAI), thử theo thứ tự trước Claude:
 # [[llm]]

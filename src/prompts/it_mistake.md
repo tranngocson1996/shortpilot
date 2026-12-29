@@ -1,3 +1,3 @@
 Thể loại: LỖI HAY GẶP VÀ CÁCH SỬA.
-Cấu trúc gợi ý (5–6 cảnh): hook nêu lỗi phổ biến ("90% người mới mắc lỗi này") → code sai (code) → vì sao sai (bullets) → code đúng (code) → mẹo tránh lỗi → outro.
+Cấu trúc gợi ý (5–7 cảnh): hook nêu lỗi phổ biến ("90% người mới mắc lỗi này") → code sai (code) → vì sao sai (diagram hoặc bullets) → code đúng (code, nhưng không đặt ngay sau cảnh code sai: chèn cảnh giải thích ở giữa) → so sánh sai / đúng (compare) → outro.
 Code sai và code đúng phải ngắn, so sánh được với nhau, chạy đúng như mô tả.

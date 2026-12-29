@@ -15,12 +15,20 @@ Nguyên tắc viết lời đọc (narration):
 Chữ trên màn hình (text, items, code) phải ngắn hơn lời đọc, là từ khoá để mắt bắt kịp, không chép lại lời đọc.
 
 Các loại cảnh (type):
-- "hook": cảnh mở đầu. text = câu tiêu đề gây tò mò, tối đa 8 từ.
-- "bullets": text = tiêu đề ngắn; items = 2–4 ý, mỗi ý tối đa 6 từ.
-- "code": text = tiêu đề ngắn; code = đoạn code ngắn, tối đa 12 dòng, mỗi dòng tối đa 34 ký tự; lang = ngôn ngữ (python, js, sql, bash…).
+- "hook": cảnh mở đầu. text = câu tiêu đề gây tò mò, tối đa 8 từ. icons = [logo/biểu tượng chính của chủ đề].
+- "bullets": text = tiêu đề ngắn; items = 2–4 ý, mỗi ý tối đa 6 từ; icons = 1 icon cho mỗi ý (cùng thứ tự).
+- "diagram": sơ đồ luồng từ trên xuống, dùng để giải thích quy trình / cách hoạt động. text = tiêu đề; items = 2–4 bước, mỗi bước 1–3 từ (ví dụ "Dockerfile", "Image", "Container"); icons = 1 icon cho mỗi bước.
+- "compare": so sánh 2 thứ. text = tiêu đề; items = các dòng dạng "A | B": dòng đầu là tên 2 thứ (ví dụ "Máy ảo | Container"), các dòng sau là điểm khác nhau (ví dụ "Nặng vài GB | Nhẹ vài MB"), tối đa 4 dòng sau, mỗi vế tối đa 5 từ; icons = [icon vế trái, icon vế phải].
+- "code": text = tiêu đề ngắn; code = đoạn code ngắn, tối đa 11 dòng, mỗi dòng tối đa 34 ký tự; lang = ngôn ngữ (python, js, sql, bash, dockerfile…).
 - "terminal": text = tiêu đề ngắn; items = các dòng terminal, lệnh bắt đầu bằng "$ ", dòng kết quả không có "$". Tối đa 8 dòng, mỗi dòng tối đa 34 ký tự.
-- "stock": cảnh minh hoạ bằng video thật. text = một câu ngắn trên màn hình (tối đa 8 từ).
+- "stock": cảnh minh hoạ. text = một câu ngắn trên màn hình (tối đa 8 từ). icons = [1 icon minh hoạ].
 - "outro": cảnh kết. text = lời kêu gọi ngắn.
+
+Cho video sinh động:
+- Không dùng cùng một loại cảnh 2 lần liền nhau. Mỗi video nên có ít nhất 1 cảnh "diagram" hoặc "compare" khi chủ đề có quy trình hoặc có thứ để so sánh.
+- Chủ đề có "khác gì", "so với", "hay", "vs" thì BẮT BUỘC có 1 cảnh "compare".
+- Với bullets và diagram: số icons PHẢI bằng số items (mỗi ý / mỗi bước 1 icon riêng, đúng thứ tự).
+- icons: tên logo công nghệ viết thường bằng tiếng Anh (docker, kubernetes, python, javascript, git, github, linux, nginx, postgresql, redis, aws, react…) hoặc biểu tượng chung trong danh sách: {icons}. Chọn icon đúng nghĩa với nội dung, không bịa tên.
 
 Mọi cảnh có keywords = 2–4 từ khoá TIẾNG ANH để tìm video nền trên Pexels (ví dụ "programmer laptop night"). Trường không dùng thì để chuỗi rỗng hoặc mảng rỗng.
 

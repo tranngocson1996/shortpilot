@@ -5,9 +5,11 @@
 //! và nút che, bên phải ~130px là cột nút like/share. Nội dung chính nằm ở y 260–1130,
 //! phụ đề ở dải y 1170–1530.
 use crate::script::Scene;
+use crate::sfx::Sfx;
 use crate::tts::Word;
 use anyhow::{anyhow, Result};
 use resvg::{tiny_skia, usvg};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -419,7 +421,93 @@ fn reveal_durations(n: usize, dur: f64) -> Vec<f64> {
     v
 }
 
-/// Vẽ lớp phủ (nền trong suốt) cho 1 cảnh. Trả về danh sách (ảnh, thời lượng)
+/// Ô icon nền trắng bo góc (kiểu icon app)
+fn icon_tile(uri: &str, x: f32, y: f32, size: f32, look: &Look) -> String {
+    let pad = size * 0.2;
+    format!(
+        r##"<rect x="{x}" y="{y}" width="{size}" height="{size}" rx="{r}" fill="#ffffff" stroke="{a}" stroke-opacity="0.6" stroke-width="3"/><image href="{uri}" x="{ix}" y="{iy}" width="{is}" height="{is}" preserveAspectRatio="xMidYMid meet"/>"##,
+        r = size * 0.24,
+        a = look.accent,
+        ix = x + pad,
+        iy = y + pad,
+        is = size - 2.0 * pad
+    )
+}
+
+/// Hiệu ứng nảy lên: mờ → rõ, trượt từ dưới lên
+fn pop_up(el: &str, t: f32) -> String {
+    format!(
+        r#"<g opacity="{t:.2}" transform="translate(0 {:.1})">{el}</g>"#,
+        (1.0 - t) * 40.0
+    )
+}
+
+/// Hiệu ứng phóng to từ tâm (cx, cy)
+fn pop_scale(el: &str, t: f32, cx: f32, cy: f32) -> String {
+    let s = 0.6 + 0.4 * t + 0.06 * (t * std::f32::consts::PI).sin();
+    format!(
+        r#"<g opacity="{t:.2}" transform="translate({cx} {cy}) scale({s:.3}) translate({} {})">{el}</g>"#,
+        -cx, -cy
+    )
+}
+
+/// Một bước hiện của cảnh: phần đã hiện + phần mới (có hiệu ứng) + âm thanh khi hiện
+struct Step {
+    shown: String,
+    new: String,
+    anim: Anim,
+    sfx: Option<Sfx>,
+}
+
+#[derive(Clone, Copy)]
+enum Anim {
+    None,
+    Up,
+    Scale(f32, f32),
+}
+
+/// Kết quả vẽ 1 cảnh: chuỗi ảnh (ảnh, thời lượng) + hiệu ứng âm thanh (giây tính từ đầu cảnh)
+pub struct SceneFrames {
+    pub frames: Vec<(PathBuf, f64)>,
+    pub events: Vec<(f64, Sfx)>,
+}
+
+const ANIM_T: [f32; 3] = [0.35, 0.68, 0.9];
+const FRAME: f64 = 1.0 / 30.0;
+
+fn icon_of<'a>(sc: &Scene, i: usize, icons: &'a HashMap<String, String>) -> Option<&'a String> {
+    sc.icons
+        .get(i)
+        .and_then(|n| icons.get(&crate::icons::norm(n)))
+}
+
+/// Icon theo từng ý chỉ dùng khi đủ icon cho mọi ý (không thì lệch: ý có, ý không).
+/// Thiếu thì icon đầu tiên thành biểu tượng chung đặt trên tiêu đề.
+fn item_icons<'a>(
+    sc: &Scene,
+    n: usize,
+    icons: &'a HashMap<String, String>,
+) -> (bool, Option<&'a String>) {
+    let per_item = n > 0 && (0..n).all(|i| icon_of(sc, i, icons).is_some());
+    (
+        per_item,
+        if per_item {
+            None
+        } else {
+            icon_of(sc, 0, icons)
+        },
+    )
+}
+
+/// Biểu tượng chung phía trên tiêu đề; trả về độ dời xuống của tiêu đề
+fn header_icon(uri: Option<&String>, look: &Look, heading_y: f32) -> (String, f32) {
+    match uri {
+        Some(u) => (icon_tile(u, 480.0, heading_y - 20.0, 120.0, look), 150.0),
+        None => (String::new(), 0.0),
+    }
+}
+
+/// Vẽ lớp phủ (nền trong suốt) cho 1 cảnh
 pub fn overlay_frames(
     sc: &Scene,
     look: &Look,
@@ -427,47 +515,213 @@ pub fn overlay_frames(
     dur: f64,
     dir: &Path,
     idx: usize,
-) -> Result<Vec<(PathBuf, f64)>> {
+    icons: &HashMap<String, String>,
+) -> Result<SceneFrames> {
     let dim = if has_media {
         r##"<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.35"/><stop offset="0.5" stop-color="#000" stop-opacity="0.45"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#dim)"/>"##
     } else {
         ""
     };
     let base = format!("{dim}{}", handle_svg(look));
-    let mut frames: Vec<String> = vec![];
+    let mut steps: Vec<Step> = vec![];
+    let mut custom_durs: Option<Vec<f64>> = None;
+    let push = |steps: &mut Vec<Step>, new: String, anim: Anim, sfx: Option<Sfx>| {
+        let shown = steps
+            .last()
+            .map(|s: &Step| format!("{}{}", s.shown, s.new))
+            .unwrap_or_default();
+        steps.push(Step {
+            shown,
+            new,
+            anim,
+            sfx,
+        });
+    };
     match sc.kind.as_str() {
         "bullets" => {
-            let (head, hh) = heading(&sc.text, look, 360.0);
-            let items: Vec<&String> = sc.items.iter().take(5).collect();
-            let mut cards: Vec<String> = vec![];
-            let mut y = 360.0 + hh / 2.0 + 70.0;
-            for (i, it) in items.iter().enumerate() {
-                let lines = wrap(it, 50.0, 740.0, 0.56);
-                let ch = 60.0 + lines.len() as f32 * 62.0;
+            let n_items = sc.items.len().min(5);
+            let (per_item, hdr) = item_icons(sc, n_items, icons);
+            let (hicon, shift) = header_icon(hdr, look, 250.0);
+            let hy = 360.0 + shift;
+            let (head, hh) = heading(&sc.text, look, hy);
+            let head = format!("{hicon}{head}");
+            let mut y = hy + hh / 2.0 + 70.0;
+            for (i, it) in sc.items.iter().take(5).enumerate() {
+                let lines = wrap(it, 50.0, 720.0, 0.56);
+                let ch = (60.0 + lines.len() as f32 * 62.0).max(124.0);
                 let mut c = format!(
-                    r##"<rect x="70" y="{y}" width="940" height="{ch}" rx="24" fill="#ffffff" fill-opacity="0.08" stroke="{a}" stroke-opacity="0.45" stroke-width="2"/>
-<circle cx="140" cy="{cy}" r="34" fill="{a}"/><text x="140" y="{ty}" text-anchor="middle" font-size="38" font-weight="800" fill="#111111">{n}</text>"##,
-                    a = look.accent,
-                    cy = y + ch / 2.0,
-                    ty = y + ch / 2.0 + 13.0,
-                    n = i + 1
+                    r##"<rect x="70" y="{y}" width="940" height="{ch}" rx="24" fill="#ffffff" fill-opacity="0.08" stroke="{a}" stroke-opacity="0.45" stroke-width="2"/>"##,
+                    a = look.accent
                 );
-                let mut ly = y + 30.0 + 48.0;
+                match icon_of(sc, i, icons).filter(|_| per_item) {
+                    Some(uri) => c += &icon_tile(uri, 96.0, y + ch / 2.0 - 46.0, 92.0, look),
+                    None => {
+                        c += &format!(
+                            r##"<circle cx="140" cy="{cy}" r="34" fill="{a}"/><text x="140" y="{ty}" text-anchor="middle" font-size="38" font-weight="800" fill="#111111">{n}</text>"##,
+                            a = look.accent,
+                            cy = y + ch / 2.0,
+                            ty = y + ch / 2.0 + 13.0,
+                            n = i + 1
+                        )
+                    }
+                }
+                let mut ly = y + ch / 2.0 - (lines.len() as f32 * 62.0) / 2.0 + 46.0;
                 for l in &lines {
                     c += &format!(
-                        r##"<text x="200" y="{ly}" font-size="50" font-weight="700" fill="#ffffff">{}</text>"##,
+                        r##"<text x="216" y="{ly}" font-size="50" font-weight="700" fill="#ffffff">{}</text>"##,
                         esc(l)
                     );
                     ly += 62.0;
                 }
-                cards.push(c);
+                let new = if i == 0 { format!("{head}{c}") } else { c };
+                push(
+                    &mut steps,
+                    new,
+                    Anim::Up,
+                    if i == 0 { None } else { Some(Sfx::Pop) },
+                );
                 y += ch + 26.0;
             }
-            for k in 1..=cards.len().max(1) {
-                frames.push(format!(
-                    "{base}{head}{}",
-                    cards.iter().take(k).cloned().collect::<String>()
-                ));
+            if steps.is_empty() {
+                push(&mut steps, head, Anim::Up, None);
+            }
+        }
+        "diagram" => {
+            // sơ đồ luồng dọc: nút → mũi tên → nút
+            let nodes: Vec<&String> = sc.items.iter().take(4).collect();
+            let (per_item, hdr) = item_icons(sc, nodes.len(), icons);
+            let (hicon, shift) = header_icon(hdr, look, 230.0);
+            let hy = 320.0 + shift;
+            let (head, hh) = heading(&sc.text, look, hy);
+            let head = format!("{hicon}{head}");
+            // ít bước thì vẽ to hơn cho đỡ trống
+            let big = nodes.len() <= 3;
+            let (nh, gap, isz, fpx) = if big {
+                (170.0f32, 76.0f32, 124.0f32, 60.0f32)
+            } else {
+                (130.0, 58.0, 96.0, 50.0)
+            };
+            let total = nodes.len() as f32 * nh + (nodes.len().saturating_sub(1)) as f32 * gap;
+            let top_min = hy + hh / 2.0 + 50.0;
+            let mut y = (top_min + (1110.0 - top_min - total) / 2.0).max(top_min);
+            for (i, label) in nodes.iter().enumerate() {
+                let mut el = String::new();
+                if i > 0 {
+                    let ay = y - gap;
+                    el += &format!(
+                        r##"<line x1="540" y1="{a1}" x2="540" y2="{a2}" stroke="{c}" stroke-width="8" stroke-linecap="round"/><path d="M516 {p1} L564 {p1} L540 {p2} Z" fill="{c}"/>"##,
+                        a1 = ay + 8.0,
+                        a2 = ay + gap - 26.0,
+                        p1 = ay + gap - 30.0,
+                        p2 = ay + gap - 6.0,
+                        c = look.accent
+                    );
+                }
+                el += &format!(
+                    r##"<rect x="130" y="{y}" width="820" height="{nh}" rx="30" fill="#ffffff" fill-opacity="0.09" stroke="{a}" stroke-opacity="0.6" stroke-width="3"/>"##,
+                    a = look.accent
+                );
+                let tx = match icon_of(sc, i, icons).filter(|_| per_item) {
+                    Some(uri) => {
+                        el += &icon_tile(uri, 160.0, y + (nh - isz) / 2.0, isz, look);
+                        160.0 + isz + 34.0
+                    }
+                    None => 180.0,
+                };
+                let lh = fpx * 1.16;
+                let lines = wrap(label, fpx, 940.0 - tx, 0.56);
+                let mut ly = y + nh / 2.0 - (lines.len().min(2) as f32 * lh) / 2.0 + fpx * 0.88;
+                for l in lines.iter().take(2) {
+                    el += &format!(
+                        r##"<text x="{tx}" y="{ly}" font-size="{fpx}" font-weight="800" fill="#ffffff">{}</text>"##,
+                        esc(l)
+                    );
+                    ly += lh;
+                }
+                let new = if i == 0 { format!("{head}{el}") } else { el };
+                push(
+                    &mut steps,
+                    new,
+                    Anim::Up,
+                    if i == 0 { None } else { Some(Sfx::Pop) },
+                );
+                y += nh + gap;
+            }
+            if steps.is_empty() {
+                push(&mut steps, head, Anim::Up, None);
+            }
+        }
+        "compare" => {
+            // so sánh 2 cột: dòng đầu là tiêu đề "A | B"
+            let rows: Vec<(String, String)> = sc
+                .items
+                .iter()
+                .filter_map(|r| {
+                    r.split_once('|')
+                        .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+                })
+                .take(5)
+                .collect();
+            let (head, hh) = heading(&sc.text, look, 300.0);
+            let top = if hh > 0.0 {
+                300.0 + hh / 2.0 + 40.0
+            } else {
+                300.0
+            };
+            let (lx, rx) = (290.0f32, 790.0f32);
+            if let Some((a, b)) = rows.first() {
+                let mut h = head.clone();
+                for (k, (cx, label)) in [(lx, a), (rx, b)].into_iter().enumerate() {
+                    if let Some(uri) = icon_of(sc, k, icons) {
+                        h += &icon_tile(uri, cx - 70.0, top, 140.0, look);
+                    }
+                    let color = if k == 0 {
+                        "#ffffff"
+                    } else {
+                        look.accent.as_str()
+                    };
+                    h += &format!(
+                        r##"<text x="{cx}" y="{}" text-anchor="middle" font-size="54" font-weight="800" fill="{color}">{}</text>"##,
+                        top + 210.0,
+                        esc(label)
+                    );
+                }
+                h += &format!(
+                    r##"<circle cx="540" cy="{cy}" r="52" fill="{a}"/><text x="540" y="{ty}" text-anchor="middle" font-size="40" font-weight="900" fill="#111111">VS</text>"##,
+                    a = look.accent,
+                    cy = top + 80.0,
+                    ty = top + 94.0
+                );
+                push(&mut steps, h, Anim::Up, None);
+                let mut y = top + 270.0;
+                for (a, b) in rows.iter().skip(1) {
+                    let la = wrap(a, 40.0, 410.0, 0.56);
+                    let lb = wrap(b, 40.0, 410.0, 0.56);
+                    let n = la.len().max(lb.len()).max(1) as f32;
+                    let rh = n * 50.0 + 30.0;
+                    let mut el = format!(
+                        r##"<rect x="60" y="{y}" width="960" height="{rh}" rx="20" fill="#ffffff" fill-opacity="0.07"/><line x1="540" y1="{l1}" x2="540" y2="{l2}" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>"##,
+                        l1 = y + 12.0,
+                        l2 = y + rh - 12.0
+                    );
+                    for (cx, ls) in [(lx, &la), (rx, &lb)] {
+                        let mut ly = y + rh / 2.0 - (ls.len() as f32 * 50.0) / 2.0 + 38.0;
+                        for l in ls.iter() {
+                            el += &format!(
+                                r##"<text x="{cx}" y="{ly}" text-anchor="middle" font-size="40" font-weight="700" fill="#ffffff">{}</text>"##,
+                                esc(l)
+                            );
+                            ly += 50.0;
+                        }
+                    }
+                    push(&mut steps, el, Anim::Up, Some(Sfx::Pop));
+                    y += rh + 18.0;
+                    if y > 1110.0 {
+                        break;
+                    }
+                }
+            } else {
+                push(&mut steps, head, Anim::Up, None);
             }
         }
         "code" | "terminal" => {
@@ -506,67 +760,154 @@ pub fn overlay_frames(
             } else {
                 filename_for(&sc.lang)
             };
-            // hiện dần theo nhóm dòng, tối đa 6 bước
-            let steps = lines.len().clamp(1, 6);
-            for k in 1..=steps {
-                let shown = (lines.len() * k).div_ceil(steps);
-                frames.push(format!(
-                    "{base}{head}{}",
-                    window_svg(&title, terminal, &lines, shown, top)
-                ));
+            // hiện dần theo nhóm dòng (tối đa 6 bước), kèm tiếng gõ phím
+            let n = lines.len().clamp(1, 6);
+            for k in 1..=n {
+                let shown = (lines.len() * k).div_ceil(n);
+                // mỗi bước vẽ lại cả cửa sổ → đặt vào `new`, phần đã hiện để trống
+                steps.push(Step {
+                    shown: head.clone(),
+                    new: window_svg(&title, terminal, &lines, shown, top),
+                    anim: Anim::None,
+                    sfx: Some(Sfx::Click),
+                });
             }
         }
         "outro" => {
             let (t, th) = centered_text(&sc.text, 640.0, 78.0, "#ffffff", 900.0);
             let by = 640.0 + th / 2.0 + 80.0;
-            let mut s = format!(
-                r##"{t}<rect x="340" y="{by}" width="400" height="110" rx="55" fill="{a}"/><text x="540" y="{ty}" text-anchor="middle" font-size="50" font-weight="800" fill="#111111">Follow</text>"##,
-                a = look.accent,
-                ty = by + 72.0
-            );
+            push(&mut steps, t, Anim::Up, None);
             let who = if look.handle.trim().is_empty() {
                 look.channel.clone()
             } else {
                 look.handle.clone()
             };
-            s += &format!(
-                r##"<text x="540" y="{}" text-anchor="middle" font-size="44" font-weight="700" fill="#ffffff" fill-opacity="0.8">{}</text>"##,
-                by + 200.0,
-                esc(&who)
+            let btn = format!(
+                r##"<rect x="340" y="{by}" width="400" height="110" rx="55" fill="{a}"/><text x="540" y="{ty}" text-anchor="middle" font-size="50" font-weight="800" fill="#111111">Follow</text><text x="540" y="{wy}" text-anchor="middle" font-size="44" font-weight="700" fill="#ffffff" fill-opacity="0.8">{w}</text>"##,
+                a = look.accent,
+                ty = by + 72.0,
+                wy = by + 200.0,
+                w = esc(&who)
             );
-            frames.push(format!("{base}{s}"));
+            push(
+                &mut steps,
+                btn,
+                Anim::Scale(540.0, by + 55.0),
+                Some(Sfx::Pop),
+            );
+            custom_durs = Some(vec![(dur * 0.3).min(0.6), dur - (dur * 0.3).min(0.6)]);
         }
         "hook" => {
+            let icon = icon_of(sc, 0, icons);
             let size = title_size(&sc.text);
-            let (t, th) = centered_text(&sc.text, 700.0, size, "#ffffff", 920.0);
+            let cy = if icon.is_some() { 840.0 } else { 700.0 };
+            let (t, th) = centered_text(&sc.text, cy, size, "#ffffff", 920.0);
             let bar = format!(
-                r#"<rect x="440" y="{}" width="200" height="14" rx="7" fill="{}"/>"#,
-                700.0 + th / 2.0 + 40.0,
+                r##"<rect x="440" y="{}" width="200" height="14" rx="7" fill="{}"/>"##,
+                cy + th / 2.0 + 40.0,
                 look.accent
             );
-            frames.push(format!("{base}{t}{bar}"));
+            if let Some(uri) = icon {
+                push(
+                    &mut steps,
+                    icon_tile(uri, 400.0, 370.0, 280.0, look),
+                    Anim::Scale(540.0, 510.0),
+                    None,
+                );
+                push(&mut steps, format!("{t}{bar}"), Anim::Up, Some(Sfx::Pop));
+                custom_durs = Some(vec![(dur * 0.25).min(0.45), dur - (dur * 0.25).min(0.45)]);
+            } else {
+                push(
+                    &mut steps,
+                    format!("{t}{bar}"),
+                    Anim::Scale(540.0, cy),
+                    None,
+                );
+            }
         }
         _ => {
-            // stock: câu ngắn trên nền video
-            if sc.text.trim().is_empty() {
-                frames.push(base.clone());
+            // stock: câu ngắn trên nền video; không có video thì icon lớn minh hoạ
+            let icon = if has_media {
+                None
             } else {
+                icon_of(sc, 0, icons)
+            };
+            let ty = if icon.is_some() { 900.0 } else { 720.0 };
+            if let Some(uri) = icon {
+                push(
+                    &mut steps,
+                    icon_tile(uri, 390.0, 420.0, 300.0, look),
+                    Anim::Scale(540.0, 570.0),
+                    None,
+                );
+            }
+            if !sc.text.trim().is_empty() {
                 let lines = wrap(&sc.text, 70.0, 860.0, 0.56);
                 let bh = lines.len() as f32 * 86.0 + 70.0;
-                let top = 720.0 - bh / 2.0;
-                let (t, _) = centered_text(&sc.text, 720.0, 70.0, "#ffffff", 860.0);
-                frames.push(format!(r##"{base}<rect x="70" y="{top}" width="940" height="{bh}" rx="28" fill="#000000" fill-opacity="0.45"/>{t}"##));
+                let top = ty - bh / 2.0;
+                let (t, _) = centered_text(&sc.text, ty, 70.0, "#ffffff", 860.0);
+                push(
+                    &mut steps,
+                    format!(
+                        r##"<rect x="70" y="{top}" width="940" height="{bh}" rx="28" fill="#000000" fill-opacity="0.45"/>{t}"##
+                    ),
+                    Anim::Up,
+                    if icon.is_some() { Some(Sfx::Pop) } else { None },
+                );
+            }
+            if icon.is_some() && steps.len() == 2 {
+                custom_durs = Some(vec![(dur * 0.25).min(0.5), dur - (dur * 0.25).min(0.5)]);
+            }
+            if steps.is_empty() {
+                push(&mut steps, String::new(), Anim::None, None);
             }
         }
     }
-    let durs = reveal_durations(frames.len(), dur);
+
+    let durs = custom_durs
+        .filter(|d| d.len() == steps.len())
+        .unwrap_or_else(|| reveal_durations(steps.len(), dur));
     let mut out = vec![];
-    for (k, (body, d)) in frames.iter().zip(durs).enumerate() {
-        let p = dir.join(format!("ov-{idx:02}-{k:02}.png"));
-        render_png(&svg_doc(W, H, body), W, H, &p)?;
+    let mut events = vec![];
+    let mut t0 = 0.0;
+    let mut n = 0;
+    let mut render = |body: String, d: f64, out: &mut Vec<(PathBuf, f64)>| -> Result<()> {
+        let p = dir.join(format!("ov-{idx:02}-{n:03}.png"));
+        n += 1;
+        render_png(&svg_doc(W, H, &format!("{base}{body}")), W, H, &p)?;
         out.push((p, d));
+        Ok(())
+    };
+    for (st, d) in steps.iter().zip(durs) {
+        if let Some(s) = st.sfx {
+            if s == Sfx::Click {
+                // vài tiếng gõ phím
+                for k in 0..4 {
+                    events.push((t0 + k as f64 * 0.075, s));
+                }
+            } else {
+                events.push((t0, s));
+            }
+        }
+        let mut left = d;
+        if !matches!(st.anim, Anim::None) && d > 0.25 {
+            for t in ANIM_T {
+                let el = match st.anim {
+                    Anim::Up => pop_up(&st.new, t),
+                    Anim::Scale(cx, cy) => pop_scale(&st.new, t, cx, cy),
+                    Anim::None => st.new.clone(),
+                };
+                render(format!("{}{el}", st.shown), FRAME, &mut out)?;
+                left -= FRAME;
+            }
+        }
+        render(format!("{}{}", st.shown, st.new), left, &mut out)?;
+        t0 += d;
     }
-    Ok(out)
+    Ok(SceneFrames {
+        frames: out,
+        events,
+    })
 }
 
 // ---------------- Phụ đề karaoke ----------------

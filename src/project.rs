@@ -20,6 +20,9 @@ pub struct Project {
     /// AI đã viết kịch bản
     #[serde(default)]
     pub provider: String,
+    /// Giọng đọc riêng của video (trống = theo Cài đặt)
+    #[serde(default)]
+    pub voice: Option<String>,
     /// đường dẫn video đã xuất
     #[serde(default)]
     pub video: Option<String>,

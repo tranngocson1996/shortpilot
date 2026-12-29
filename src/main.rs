@@ -26,6 +26,9 @@ enum Cmd {
         seconds: Option<u32>,
         #[arg(long)]
         render: bool,
+        /// Giọng đọc, ví dụ vi-VN-HoaiMyNeural (mặc định theo thể loại)
+        #[arg(long)]
+        voice: Option<String>,
     },
     /// Tạo dự án từ file kịch bản JSON có sẵn (không cần AI)
     FromJson {
@@ -71,12 +74,14 @@ async fn main() -> Result<()> {
             template,
             seconds,
             render,
+            voice,
         } => {
             let p = eng
                 .new_project(
                     &topic,
                     &template,
                     seconds.unwrap_or(eng.cfg.video.target_seconds),
+                    voice,
                 )
                 .await?;
             println!(
@@ -95,6 +100,9 @@ async fn main() -> Result<()> {
             p.script = Some(script::normalize(sc, &eng.cfg));
             p.status = "ready".into();
             p.provider = "file".into();
+            p.voice = script::template("it_explain")
+                .ok()
+                .map(|t| t.voice.to_string());
             p.save(&eng.data_dir)?;
             println!("Dự án {}", p.id);
             if render {
@@ -138,8 +146,16 @@ async fn main() -> Result<()> {
         }
         Cmd::Say { text, out } => {
             let v = &eng.cfg.voice;
-            let sp = shortpilot::tts::speak(&text, &v.voice, &v.rate, &v.pitch).await?;
-            std::fs::write(&out, &sp.mp3)?;
+            let sp = shortpilot::tts::speak_any(
+                &eng.http,
+                &eng.cfg.secrets.google_tts_key,
+                &text,
+                &v.voice,
+                &v.rate,
+                &v.pitch,
+            )
+            .await?;
+            std::fs::write(&out, &sp.audio)?;
             println!(
                 "{:.2}s, {} từ: {}",
                 sp.duration,

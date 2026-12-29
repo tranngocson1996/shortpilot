@@ -197,6 +197,7 @@ fn save_script(
     id: String,
     script: Script,
     seconds: Option<u32>,
+    voice: Option<String>,
 ) -> Result<Project, String> {
     let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
     if p.status == "rendering" {
@@ -206,6 +207,9 @@ fn save_script(
     p.script = Some(script::normalize(script, &cfg));
     if let Some(s) = seconds {
         p.seconds = s;
+    }
+    if let Some(v) = voice {
+        p.voice = Some(v);
     }
     if p.status != "done" {
         p.status = "ready".into();
@@ -225,10 +229,11 @@ async fn new_project(
     topic: String,
     template: String,
     seconds: u32,
+    voice: Option<String>,
 ) -> Result<Value, String> {
     let eng = st.engine()?;
     job(&st, "Viết kịch bản", async move {
-        eng.new_project(&topic, &template, seconds)
+        eng.new_project(&topic, &template, seconds, voice)
             .await
             .map(|p| json!(p))
             .map_err(err)
@@ -270,13 +275,33 @@ async fn check(st: State<'_, St>) -> Result<Value, String> {
 #[tauri::command]
 async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
     let eng = st.engine()?;
-    tts::voices(&eng.http, &locale)
+    // giọng Edge (miễn phí) + giọng Google (khi có key)
+    let mut out: Vec<Value> = tts::voices(&eng.http, &locale)
         .await
-        .map(|v| json!(v))
-        .map_err(err)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| json!({"id": v.id, "gender": v.gender, "locale": v.locale, "provider": "Edge"}))
+        .collect();
+    let key = eng.cfg.secrets.google_tts_key.trim().to_string();
+    if !key.is_empty() {
+        let lang = if locale.contains('-') {
+            locale.clone()
+        } else if locale == "vi" {
+            "vi-VN".into()
+        } else {
+            locale.clone()
+        };
+        match shortpilot::google_tts::voices(&eng.http, &key, &lang).await {
+            Ok(vs) => out.extend(vs.into_iter().map(|v| json!({"id": v.id, "gender": v.gender, "locale": v.locale, "provider": "Google"}))),
+            Err(e) => tracing::warn!("Không lấy được giọng Google: {e:#}"),
+        }
+    }
+    if out.is_empty() {
+        return Err("Không lấy được danh sách giọng".into());
+    }
+    Ok(json!(out))
 }
 
-/// Đọc thử 1 câu bằng giọng đang chọn, trả đường dẫn mp3
 #[tauri::command]
 async fn preview_voice(
     st: State<'_, St>,
@@ -284,12 +309,21 @@ async fn preview_voice(
     voice: String,
     rate: String,
 ) -> Result<String, String> {
-    let sp = tts::speak(&text, &voice, &rate, "+0Hz")
-        .await
-        .map_err(err)?;
+    let eng = st.engine()?;
+    let sp = tts::speak_any(
+        &eng.http,
+        &eng.cfg.secrets.google_tts_key,
+        &text,
+        &voice,
+        &rate,
+        "+0Hz",
+    )
+    .await
+    .map_err(err)?;
     let p = st.data_dir.join(format!(
-        "preview-{}.mp3",
-        chrono::Local::now().timestamp_millis()
+        "preview-{}.{}",
+        chrono::Local::now().timestamp_millis(),
+        sp.ext
     ));
     // xoá bản nghe thử cũ
     for e in std::fs::read_dir(&st.data_dir)
@@ -301,7 +335,7 @@ async fn preview_voice(
             let _ = std::fs::remove_file(e.path());
         }
     }
-    std::fs::write(&p, sp.mp3).map_err(err)?;
+    std::fs::write(&p, sp.audio).map_err(err)?;
     Ok(p.to_string_lossy().to_string())
 }
 

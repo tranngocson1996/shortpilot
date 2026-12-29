@@ -14,7 +14,9 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", code: "Code", terminal: "Terminal", stock: "Video minh hoạ", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", outro: "Kết (kêu gọi)" };
+const voiceLabel = (id) => (VOICES || []).find((v) => v[0] === id)?.[1] || id;
+const voiceOptions = (sel) => (VOICES || [[sel, sel]]).map(([id, l]) => `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
 const STATUS = {
   draft: ["Nháp", "neutral"],
   ready: ["Có kịch bản", "info"],
@@ -81,7 +83,12 @@ function renderTemplates() {
   $("#tpl").innerHTML = Object.entries(groups)
     .map(([g, ts]) => `<optgroup label="${esc(g)}">${ts.map((t) => `<option value="${t.id}" ${t.ready ? "" : "disabled"}>${esc(t.name)}${t.ready ? "" : " (sắp có)"}</option>`).join("")}</optgroup>`)
     .join("");
-  const desc = () => ($("#tpl-desc").textContent = TEMPLATES.find((t) => t.id === $("#tpl").value)?.description || "");
+  const desc = () => {
+    const t = TEMPLATES.find((t) => t.id === $("#tpl").value);
+    $("#tpl-desc").textContent = t?.description || "";
+    // mỗi thể loại có giọng hợp sẵn (IT: giọng nam), người dùng vẫn đổi được
+    $("#voice").innerHTML = voiceOptions(t?.voice || CFG.voice.voice);
+  };
   $("#tpl").onchange = desc;
   desc();
 }
@@ -89,7 +96,7 @@ function renderTemplates() {
 $("#btn-write").onclick = async () => {
   const topic = $("#topic").value.trim();
   if (!topic) return toast("Nhập chủ đề trước đã");
-  const p = await call("new_project", { topic, template: $("#tpl").value, seconds: +$("#secs").value });
+  const p = await call("new_project", { topic, template: $("#tpl").value, seconds: +$("#secs").value, voice: $("#voice").value });
   await openProject(p.id);
   toast(`Kịch bản xong (${p.provider}). Sửa nếu cần rồi bấm "Dựng video".`);
 };
@@ -117,8 +124,14 @@ function sceneHtml(sc, i, n) {
   const k = sc.type;
   const opts = KINDS.map((x) => `<option value="${x}" ${x === k ? "selected" : ""}>${KIND_LABEL[x] || x}</option>`).join("");
   let extra = "";
-  if (k === "bullets" || k === "terminal")
-    extra = `<label>${k === "terminal" ? 'Các dòng terminal (lệnh bắt đầu bằng "$ ")' : "Các ý (mỗi dòng 1 ý)"}</label><textarea class="${k === "terminal" ? "mono" : ""}" rows="${Math.max(3, (sc.items || []).length + 1)}" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>`;
+  const itemLabel = {
+    bullets: "Các ý (mỗi dòng 1 ý)",
+    terminal: 'Các dòng terminal (lệnh bắt đầu bằng "$ ")',
+    diagram: "Các bước (mỗi dòng 1 bước, 2–4 bước)",
+    compare: 'Mỗi dòng dạng "A | B" — dòng đầu là tên 2 thứ, các dòng sau là điểm khác nhau',
+  }[k];
+  if (itemLabel)
+    extra = `<label>${itemLabel}</label><textarea class="${k === "terminal" ? "mono" : ""}" rows="${Math.max(3, (sc.items || []).length + 1)}" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>`;
   if (k === "code")
     extra = `<div class="two"><div><label>Code (tối đa ~11 dòng, 40 ký tự/dòng)</label><textarea class="mono" rows="${Math.max(4, (sc.code || "").split("\n").length + 1)}" data-k="code">${esc(sc.code)}</textarea></div><div><label>Ngôn ngữ</label><input type="text" data-k="lang" value="${esc(sc.lang)}" placeholder="python"></div></div>`;
   return `<div class="scene" data-i="${i}">
@@ -130,6 +143,7 @@ function sceneHtml(sc, i, n) {
     <label>Lời đọc</label><textarea class="prose" rows="2" data-k="narration">${esc(sc.narration)}</textarea>
     <label>Chữ trên màn hình</label><input type="text" data-k="text" value="${esc(sc.text)}">
     ${extra}
+    ${["code", "terminal", "outro"].includes(k) ? "" : `<label>Icon minh hoạ (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
     ${k === "hook" || k === "stock" ? `<label>Từ khoá video nền (tiếng Anh, Pexels)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="programmer laptop night">` : ""}
   </div>`;
 }
@@ -146,6 +160,7 @@ function renderEditor() {
       <div class="muted small" style="margin:6px 0 10px">Chủ đề: ${esc(p.topic)}</div>
       <label class="small muted" style="font-weight:600">Tiêu đề video</label>
       <input type="text" id="ed-title" value="${esc(s.title)}">
+      <div class="row" style="margin-top:10px"><label class="inline small">Giọng đọc <select id="ed-voice">${voiceOptions(p.voice || CFG.voice.voice)}</select></label><button class="btn icon" id="ed-voice-play" aria-label="Nghe thử giọng">▶ Nghe thử</button></div>
       <div class="muted small" style="margin-top:8px">${s.scenes.length} cảnh · ${words} từ · khoảng ${Math.round(words / 3)} giây</div>
     </div>
     <div id="scenes">${s.scenes.map((sc, i) => sceneHtml(sc, i, s.scenes.length)).join("")}</div>
@@ -173,7 +188,9 @@ function readScript() {
     const sc = s.scenes[+el.dataset.i];
     $$("[data-k]", el).forEach((f) => {
       const k = f.dataset.k;
-      sc[k] = k === "items" ? f.value.split("\n").map((x) => x.trimEnd()).filter((x) => x.trim()) : f.value;
+      if (k === "items") sc[k] = f.value.split("\n").map((x) => x.trimEnd()).filter((x) => x.trim());
+      else if (k === "icons") sc[k] = f.value.split(",").map((x) => x.trim()).filter(Boolean);
+      else sc[k] = f.value;
     });
   });
   return s;
@@ -189,7 +206,7 @@ async function saveNow() {
   clearTimeout(saveTimer);
   if (!cur) return;
   const script = readScript();
-  cur.project = await call("save_script", { id: cur.project.id, script });
+  cur.project = await call("save_script", { id: cur.project.id, script, voice: $("#ed-voice")?.value || null });
   $("#ed-saved").textContent = "Đã lưu";
 }
 
@@ -197,7 +214,13 @@ function bindEditor() {
   $("#editor").addEventListener("input", (e) => {
     if (e.target.matches("input, textarea")) scheduleSave();
   });
+  $("#ed-voice-play").onclick = async () => {
+    const text = cur.project.script?.scenes?.[0]?.narration || "Xin chào, đây là giọng đọc cho video của bạn.";
+    const p = await call("preview_voice", { text, voice: $("#ed-voice").value, rate: CFG.voice.rate });
+    new Audio(fileSrc(p)).play();
+  };
   $("#editor").addEventListener("change", async (e) => {
+    if (e.target.id === "ed-voice") return saveNow();
     if (e.target.matches('select[data-k="type"]')) {
       cur.project.script = readScript();
       await saveNow();
@@ -223,7 +246,7 @@ function bindEditor() {
   $("#add-scene").onclick = async () => {
     const s = readScript();
     const at = s.scenes.length && s.scenes[s.scenes.length - 1].type === "outro" ? s.scenes.length - 1 : s.scenes.length;
-    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "" });
+    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [] });
     cur.project.script = s;
     renderEditor();
   };
@@ -395,7 +418,8 @@ async function renderSettings() {
       ${field("Mức suy nghĩ", "models.effort", "select", { options: [["low", "Thấp (nhanh, rẻ)"], ["medium", "Vừa"], ["high", "Cao"]] })}
     </div>
     <h2>Giọng đọc</h2><div class="card">
-      ${field("Giọng", "voice.voice", "select", { options: (VOICES || [[c.voice.voice, c.voice.voice]]).map((v) => v), after: ` <button class="btn" id="v-more">Giọng ngôn ngữ khác…</button>` })}
+      ${field("Giọng mặc định", "voice.voice", "select", { options: (VOICES || [[c.voice.voice, c.voice.voice]]).map((v) => v), after: ` <button class="btn" id="v-more">Giọng ngôn ngữ khác…</button>` })}
+      ${field("Google TTS API key", "secrets.google_tts_key", "password", { help: "Tuỳ chọn. Thêm nhiều giọng nam/nữ tiếng Việt ổn định (Wavenet, Neural2), miễn phí 1 triệu ký tự/tháng. Google Cloud Console → bật Text-to-Speech API → Credentials → API key. Nhập xong bấm “Tải lại danh sách giọng”.", after: ` <button class="btn" id="v-reload" style="margin-top:6px">Tải lại danh sách giọng</button>` })}
       ${field("Tốc độ", "voice.rate", "range", { min: -30, max: 40, step: 5, fmt: (v) => v })}
       <div class="field"><label>Nghe thử</label><div class="row"><input type="text" id="v-text" value="Xin chào, đây là giọng đọc cho video của bạn."><button class="btn" id="v-play">▶ Nghe</button></div></div>
     </div>
@@ -408,6 +432,9 @@ async function renderSettings() {
       ${field("Số từ mỗi cụm phụ đề", "video.sub_words", "number", { min: 1, max: 6 })}
       ${field("Nhạc nền", "video.music", "text", { placeholder: "Trống = không nhạc", after: `<div class="row" style="margin-top:6px"><button class="btn" id="m-file">Chọn file…</button><button class="btn" id="m-dir">Chọn thư mục (ngẫu nhiên)…</button></div>`, help: "Chỉ dùng nhạc miễn phí bản quyền (YouTube Audio Library, Pixabay Music…)" })}
       ${field("Âm lượng nhạc", "video.music_volume", "range", { min: 0, max: 0.5, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
+      ${field("Hiệu ứng âm thanh", "video.sfx", "checkbox", { help: "Whoosh khi chuyển cảnh, pop khi hiện ý mới, tiếng gõ phím khi hiện code. Muốn dùng âm thanh riêng: thả file whoosh / pop / click / boom / ding (.wav/.mp3) vào thư mục sfx trong thư mục dữ liệu." })}
+      ${field("Âm lượng hiệu ứng", "video.sfx_volume", "range", { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
+      ${field("Thanh tiến độ", "video.progress_bar", "checkbox", { help: "Thanh mảnh chạy ở mép trên, giúp người xem biết còn bao lâu" })}
       ${field("Bộ mã hoá", "video.encoder", "select", { options: [["auto", "Tự động (dùng phần cứng nếu có)"], ["libx264", "libx264 (phần mềm, ổn định)"]] })}
     </div>
     <h2>Video nền</h2><div class="card">
@@ -427,7 +454,13 @@ async function renderSettings() {
 async function loadVoices(locale) {
   try {
     const vs = await invoke("voices", { locale });
-    VOICES = vs.map((v) => [v.id, `${v.id.replace(/Neural$/, "")} (${v.gender === "Female" ? "nữ" : "nam"})`]);
+    // nam trước (IT hợp giọng nam), rồi nữ; ghi rõ nhà cung cấp
+    vs.sort((a, b) => (a.gender === b.gender ? 0 : a.gender === "Male" ? -1 : 1) || a.provider.localeCompare(b.provider));
+    VOICES = vs.map((v) => {
+      const name = v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
+      const prov = v.provider === "Edge" ? "Edge, miễn phí" : "Google";
+      return [v.id, `${name} — ${v.gender === "Female" ? "nữ" : "nam"} (${prov}${locale === "vi" ? "" : ", " + v.locale})`];
+    });
     if (!VOICES.some((v) => v[0] === CFG.voice.voice)) VOICES.unshift([CFG.voice.voice, CFG.voice.voice]);
     if ($("#p-settings").classList.contains("active")) renderSettings();
   } catch (e) {
@@ -451,7 +484,7 @@ function bindSettings() {
       else if (el.dataset.p === "video.target_seconds") v = +v;
       setPath(CFG, el.dataset.p, v);
       const show = $(`[data-show="${el.dataset.p}"]`);
-      if (show) show.textContent = el.dataset.p === "video.music_volume" ? Math.round(v * 100) + "%" : v;
+      if (show) show.textContent = /volume$/.test(el.dataset.p) ? Math.round(v * 100) + "%" : v;
       saveCfg();
     } else if (el.dataset.f) {
       const i = +el.closest(".prov").dataset.i;
@@ -480,6 +513,13 @@ function bindSettings() {
   $("#v-play").onclick = async () => {
     const p = await call("preview_voice", { text: $("#v-text").value, voice: CFG.voice.voice, rate: CFG.voice.rate });
     new Audio(fileSrc(p)).play();
+  };
+  $("#v-reload").onclick = async () => {
+    await call("save_settings", { config: CFG });
+    VOICES = null;
+    await loadVoices("vi");
+    renderTemplates();
+    toast(`Có ${VOICES.length} giọng`);
   };
   $("#v-more").onclick = () => {
     const loc = prompt("Mã ngôn ngữ (vd: en, ja, ko, zh, th)", "en");
@@ -525,6 +565,7 @@ function updateSideNote() {
   DATA_DIR = s.data_dir;
   FFMPEG = s.ffmpeg;
   $("#secs").value = String(CFG.video.target_seconds);
+  await loadVoices("vi");
   renderTemplates();
   updateSideNote();
   if (!FFMPEG) toast("Chưa tìm thấy ffmpeg. Xem Cài đặt → Công cụ.");
