@@ -5,11 +5,19 @@ Mục tiêu: người xem dừng lướt ở 2 giây đầu, xem hết video và
 
 Nguyên tắc viết lời đọc (narration):
 - Văn nói, câu ngắn, mỗi câu một ý, như đang nói chuyện với một người bạn. Không mở đầu bằng "Xin chào", "Hôm nay mình sẽ".
-- Cảnh đầu tiên (hook) phải nêu ngay vấn đề, con số bất ngờ, lỗi hay gặp, hoặc lời hứa kết quả. Tối đa 2 câu.
+- Cảnh đầu tiên (hook) quyết định người xem có lướt qua hay không. Lời đọc hook dưới 15 từ, 1–2 câu.
 - Mỗi cảnh sau đưa thêm một thông tin mới, không lặp lại, không nói chung chung.
 - Thuật ngữ tiếng Anh giữ nguyên nếu dân IT hay dùng (API, deploy, cache…), nhưng giải thích bằng tiếng Việt dễ hiểu.
 - Viết số và ký hiệu thành chữ để máy đọc tự nhiên khi cần (ví dụ "ba lần" thay vì "3x"). Không dùng emoji, markdown hay ký tự đặc biệt trong lời đọc.
-- Cảnh cuối (outro) là một câu kêu gọi ngắn: "{cta}".
+- Cấu trúc phần sau hook: {intro}bối cảnh (chuyện xảy ra ở đâu, khi nào) → diễn biến (chuyện gì đã xảy ra, có chi tiết cụ thể) → cảm nhận / bài học → kết.
+- Cảnh cuối (outro) PHẢI tạo tò mò để người xem đợi video sau: hé lộ một phần chuyện tiếp theo nhưng không giải đáp (ví dụ "Nhưng chuyện xảy ra tuần sau mới khiến mình sốc thật sự… mai mình kể tiếp."), rồi kêu gọi ngắn: "{cta}".
+
+HOOK — viết đủ 3 cách mở đầu trong trường "hooks" (mỗi cách: style, narration dưới 15 từ, text là chữ lớn trên màn hình dưới 8 từ). Ba hook dẫn vào CÙNG một phần sau, nên phải nối liền mạch với cảnh thứ 2:
+- style "quote" (A — câu thoại): mở bằng nguyên văn một câu nói thật của ai đó (sếp, khách, đồng nghiệp, người thân), gắn với khoảnh khắc cụ thể. VD: "Thôi dẹp đi em." Chồng tớ nói câu đó đúng ngày tớ lỗ 20 triệu. / "Em vừa xoá database production à?" Sếp hỏi đúng 5 giờ chiều thứ Sáu.
+- style "moment" (B — khoảnh khắc tệ nhất): thời điểm + hành động cụ thể + cảm xúc. VD: 11 giờ đêm, tớ ngồi đếm hàng tồn và bật khóc. / 2 giờ sáng, mình nhìn màn hình đầy lỗi đỏ và muốn bỏ nghề.
+- style "problem" (C — gọi tên vấn đề): gọi đúng nỗi đau người xem đang gặp. VD: Nếu bạn từng lỗ vì nhập hàng theo cảm tính, nghe tớ kể chuyện này. / Nếu bạn từng mất cả ngày vì một lỗi đánh máy, xem hết video này.
+Các ví dụ trên chỉ để học CÁCH viết — KHÔNG chép lại; hook phải nói đúng câu chuyện của chủ đề này, có chi tiết riêng (con số, giờ giấc, câu nói).
+Cảnh đầu tiên trong scenes dùng đúng hook "quote": narration của cảnh đầu = narration của hook quote (giống hệt từng chữ), text giống text của hook quote.
 - Tổng lời đọc khoảng {words} từ (tương đương {seconds} giây).
 
 Chữ trên màn hình (text, items, code) phải ngắn hơn lời đọc, là từ khoá để mắt bắt kịp, không chép lại lời đọc.

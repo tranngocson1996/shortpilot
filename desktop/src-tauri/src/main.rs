@@ -198,6 +198,7 @@ fn save_script(
     script: Script,
     seconds: Option<u32>,
     voice: Option<String>,
+    hook: Option<usize>,
 ) -> Result<Project, String> {
     let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
     if p.status == "rendering" {
@@ -211,6 +212,9 @@ fn save_script(
     }
     if let Some(v) = voice {
         p.voice = Some(v);
+    }
+    if let Some(h) = hook {
+        p.hook = h;
     }
     if p.status != "done" {
         p.status = "ready".into();
@@ -299,6 +303,15 @@ async fn new_from_idea(
             .await
             .map(|p| json!(p))
             .map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn render_ab(st: State<'_, St>, id: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Dựng 3 bản hook A/B/C", async move {
+        eng.render_ab(&id).await.map(|p| json!(p)).map_err(err)
     })
     .await
 }
@@ -450,6 +463,7 @@ fn main() {
             rewrite,
             render,
             check,
+            render_ab,
             get_ideas,
             find_ideas,
             new_from_idea,

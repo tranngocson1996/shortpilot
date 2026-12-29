@@ -54,6 +54,8 @@ pub struct Channel {
     pub audience: String,
     /// Câu kêu gọi cuối video
     pub cta: String,
+    /// Câu chào ngay sau hook (tuỳ chọn), {date} = ngày hôm nay. VD: "Mình là Sơn, series 30 ngày học Docker, ngày {date}."
+    pub intro: String,
 }
 
 impl Default for Channel {
@@ -64,6 +66,7 @@ impl Default for Channel {
             language: "Tiếng Việt".into(),
             audience: "Người đi làm và sinh viên quan tâm công nghệ".into(),
             cta: "Follow để xem thêm mẹo IT mỗi ngày".into(),
+            intro: String::new(),
         }
     }
 }

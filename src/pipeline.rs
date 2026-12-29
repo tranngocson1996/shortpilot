@@ -132,7 +132,94 @@ impl Engine {
         p.status = "rendering".into();
         p.error = None;
         p.save(&self.data_dir)?;
-        match self.render_inner(&mut p).await {
+        let sc = p
+            .script
+            .clone()
+            .context("Dự án chưa có kịch bản")?
+            .with_hook(p.hook);
+        match self.render_inner(&p, sc, "video.mp4", true).await {
+            Ok((total, _)) => {
+                p.video = Some(
+                    p.dir(&self.data_dir)
+                        .join("video.mp4")
+                        .to_string_lossy()
+                        .to_string(),
+                );
+                p.duration = total;
+                p.status = "done".into();
+                p.save(&self.data_dir)?;
+                Ok(p)
+            }
+            Err(e) => {
+                p.status = "error".into();
+                p.error = Some(format!("{e:#}"));
+                p.save(&self.data_dir)?;
+                Err(e)
+            }
+        }
+    }
+
+    /// Dựng 3 bản chỉ khác hook (A câu thoại, B khoảnh khắc, C vấn đề) + video ghép 3 đoạn hook để so sánh
+    pub async fn render_ab(&self, id: &str) -> Result<Project> {
+        let mut p = Project::load(&self.data_dir, id)?;
+        let base = p.script.clone().context("Dự án chưa có kịch bản")?;
+        if base.hooks.len() < 2 {
+            bail!("Kịch bản chưa có đủ hook A/B/C (bấm \"Viết lại bằng AI\" để AI viết thêm hook)");
+        }
+        p.status = "rendering".into();
+        p.error = None;
+        p.save(&self.data_dir)?;
+        let res: Result<()> = async {
+            let mut variants = vec![];
+            for (k, h) in base.hooks.iter().enumerate() {
+                let label = ["A", "B", "C"][k.min(2)];
+                tracing::info!(
+                    "Dựng bản {label} ({})",
+                    script::hook_label(&h.style, &p.language)
+                );
+                let name = format!("video-{}.mp4", label.to_lowercase());
+                let (total, hook_end) = self
+                    .render_inner(&p, base.with_hook(k), &name, k == p.hook)
+                    .await?;
+                variants.push(crate::project::Variant {
+                    label: label.into(),
+                    style: h.style.clone(),
+                    video: p
+                        .dir(&self.data_dir)
+                        .join(&name)
+                        .to_string_lossy()
+                        .to_string(),
+                    hook_end,
+                    duration: total,
+                });
+            }
+            let dir = p.dir(&self.data_dir);
+            let main = variants
+                .get(p.hook)
+                .or(variants.first())
+                .context("không có bản nào")?
+                .clone();
+            std::fs::copy(&main.video, dir.join("video.mp4"))?;
+            p.video = Some(dir.join("video.mp4").to_string_lossy().to_string());
+            p.duration = main.duration;
+            tracing::info!("Ghép video so sánh 3 hook");
+            let ff = Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir)?;
+            let reel = dir.join("hooks-abc.mp4");
+            hooks_reel(
+                &ff,
+                &variants,
+                &p.language,
+                &self.cfg.video.accent,
+                &dir.join("work"),
+                &reel,
+            )
+            .await?;
+            p.hooks_reel = Some(reel.to_string_lossy().to_string());
+            p.variants = variants;
+            Ok(())
+        }
+        .await;
+        match res {
             Ok(()) => {
                 p.status = "done".into();
                 p.save(&self.data_dir)?;
@@ -147,8 +234,15 @@ impl Engine {
         }
     }
 
-    async fn render_inner(&self, p: &mut Project) -> Result<()> {
-        let sc = p.script.clone().context("Dự án chưa có kịch bản")?;
+    /// Dựng 1 video từ kịch bản `sc` ra file `out_name` trong thư mục dự án.
+    /// Trả về (tổng thời lượng, thời điểm hết cảnh mở đầu).
+    async fn render_inner(
+        &self,
+        p: &Project,
+        sc: script::Script,
+        out_name: &str,
+        extras: bool,
+    ) -> Result<(f64, f64)> {
         if sc.scenes.is_empty() {
             bail!("Kịch bản không có cảnh nào");
         }
@@ -441,7 +535,7 @@ impl Engine {
 
         // 7. Xuất video cuối
         tracing::info!("Xuất video ({total:.1} giây)");
-        let out = dir.join("video.mp4");
+        let out = dir.join(out_name);
         let music = pick_music(&self.cfg);
         let enc = ff.encoder_args(&self.cfg.video.encoder).await;
         let mix = Mix {
@@ -459,6 +553,11 @@ impl Engine {
         ))
         .await?;
 
+        let hook_end = cuts.get(1).copied().unwrap_or(total);
+        if !extras {
+            tracing::info!("Xong: {}", out.display());
+            return Ok((total, hook_end));
+        }
         // 8. Ảnh bìa + nội dung đăng bài
         let cover = dir.join("cover.jpg");
         let _ = ff
@@ -479,11 +578,81 @@ impl Engine {
             format!("{}\n\n{}\n", sc.title, sc.post_text()),
         )?;
 
-        p.video = Some(out.to_string_lossy().to_string());
-        p.duration = total;
         tracing::info!("Xong: {}", out.display());
-        Ok(())
+        Ok((total, hook_end))
     }
+}
+
+/// Ghép 3 đoạn hook (A, B, C) thành 1 video so sánh, có nhãn to ở trên
+async fn hooks_reel(
+    ff: &Ff,
+    variants: &[crate::project::Variant],
+    lang: &str,
+    accent: &str,
+    work: &Path,
+    out: &Path,
+) -> Result<()> {
+    let mut args: Vec<String> = vec![];
+    for v in variants {
+        args.extend([s("-i"), v.video.clone()]);
+    }
+    let n = variants.len();
+    for (k, v) in variants.iter().enumerate() {
+        let png = work.join(format!("label-{k}.png"));
+        let text = format!(
+            "HOOK {} · {}",
+            v.label,
+            script::hook_label(&v.style, lang).to_uppercase()
+        );
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="200" viewBox="0 0 1080 200" font-family="Be Vietnam Pro, Arial, sans-serif"><rect x="90" y="40" width="900" height="120" rx="60" fill="{accent}"/><text x="540" y="122" text-anchor="middle" font-size="58" font-weight="900" fill="#111111">{}</text></svg>"##,
+            scene::esc(&text)
+        );
+        scene::render_png(&svg, 1080, 200, &png)?;
+        args.extend([
+            s("-loop"),
+            s("1"),
+            s("-i"),
+            png.to_string_lossy().to_string(),
+        ]);
+    }
+    let mut fc = String::new();
+    for (k, v) in variants.iter().enumerate() {
+        // giữ thêm 1.5 giây sau hook để thấy đoạn nối vào phần sau
+        let d = (v.hook_end + 1.5).min(v.duration);
+        fc += &format!(
+            "[{k}:v]trim=0:{d:.3},setpts=PTS-STARTPTS[v{k}];[{l}:v]trim=0:{d:.3},setpts=PTS-STARTPTS[l{k}];[v{k}][l{k}]overlay=0:250:shortest=1[o{k}];[{k}:a]atrim=0:{d:.3},asetpts=PTS-STARTPTS[a{k}];",
+            l = n + k
+        );
+    }
+    for k in 0..n {
+        fc += &format!("[o{k}][a{k}]");
+    }
+    fc += &format!("concat=n={n}:v=1:a=1[v][a]");
+    args.extend([
+        s("-filter_complex"),
+        fc,
+        s("-map"),
+        s("[v]"),
+        s("-map"),
+        s("[a]"),
+        s("-c:v"),
+        s("libx264"),
+        s("-preset"),
+        s("veryfast"),
+        s("-crf"),
+        s("20"),
+        s("-pix_fmt"),
+        s("yuv420p"),
+        s("-c:a"),
+        s("aac"),
+        s("-b:a"),
+        s("160k"),
+        s("-movflags"),
+        s("+faststart"),
+        out.to_string_lossy().to_string(),
+    ]);
+    ff.run(&args).await
 }
 
 /// Thêm dấu chấm cuối nếu thiếu, để mỗi cảnh là ít nhất 1 câu riêng

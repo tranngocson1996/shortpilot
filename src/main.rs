@@ -42,7 +42,12 @@ enum Cmd {
         template: String,
     },
     /// Dựng (lại) video cho dự án
-    Render { id: String },
+    Render {
+        id: String,
+        /// Dựng 3 bản chỉ khác hook A/B/C + video so sánh hook
+        #[arg(long)]
+        ab: bool,
+    },
     /// Danh sách dự án
     List,
     /// Danh sách thể loại
@@ -131,8 +136,18 @@ async fn main() -> Result<()> {
                 println!("Video: {}", p.video.unwrap_or_default());
             }
         }
-        Cmd::Render { id } => {
-            let p = eng.render(&id).await?;
+        Cmd::Render { id, ab } => {
+            let p = if ab {
+                eng.render_ab(&id).await?
+            } else {
+                eng.render(&id).await?
+            };
+            for v in &p.variants {
+                println!("Bản {}: {} (hook đến {:.1}s)", v.label, v.video, v.hook_end);
+            }
+            if let Some(r) = &p.hooks_reel {
+                println!("So sánh hook: {r}");
+            }
             println!("Video: {}", p.video.unwrap_or_default());
         }
         Cmd::List => {

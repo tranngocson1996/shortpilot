@@ -14,6 +14,36 @@ pub struct Script {
     #[serde(default)]
     pub hashtags: Vec<String>,
     pub scenes: Vec<Scene>,
+    /// 3 cách mở đầu để thử A/B/C (chỉ khác cảnh đầu, phần sau giữ nguyên)
+    #[serde(default)]
+    pub hooks: Vec<Hook>,
+}
+
+/// Một cách mở đầu video
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Hook {
+    /// quote (câu thoại) | moment (khoảnh khắc tệ nhất) | problem (gọi tên vấn đề)
+    pub style: String,
+    /// Chữ lớn trên màn hình
+    #[serde(default)]
+    pub text: String,
+    /// Lời đọc của cảnh mở đầu
+    pub narration: String,
+}
+
+pub const HOOK_STYLES: [&str; 3] = ["quote", "moment", "problem"];
+
+/// Tên kiểu hook để hiện cho người dùng
+pub fn hook_label(style: &str, lang: &str) -> &'static str {
+    match (style, lang == "en") {
+        ("quote", false) => "Câu thoại",
+        ("moment", false) => "Khoảnh khắc tệ nhất",
+        ("problem", false) => "Gọi tên vấn đề",
+        ("quote", true) => "Quote",
+        ("moment", true) => "Worst moment",
+        ("problem", true) => "Name the problem",
+        _ => "Hook",
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -212,6 +242,19 @@ pub fn default_voice(t: &Template, lang: &str) -> String {
     }
 }
 
+/// Quy tắc câu chào sau hook (nếu kênh có cài câu chào)
+fn intro_rule(cfg: &Config) -> String {
+    let i = cfg.channel.intro.trim();
+    if i.is_empty() {
+        return String::new();
+    }
+    let date = chrono::Local::now().format("%-d/%-m").to_string();
+    format!(
+        "câu chào ngắn ngay sau hook, đọc gần như nguyên văn \"{}\" (đặt ở đầu cảnh thứ 2) → ",
+        i.replace("{date}", &date)
+    )
+}
+
 /// Câu kêu gọi cuối video theo ngôn ngữ
 pub fn cta(cfg: &Config, lang: &str) -> String {
     if lang == "en" {
@@ -226,11 +269,20 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "caption", "hashtags", "scenes"],
+        "required": ["title", "caption", "hashtags", "hooks", "scenes"],
         "properties": {
             "title": s,
             "caption": s,
             "hashtags": {"type": "array", "items": s},
+            "hooks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["style", "text", "narration"],
+                    "properties": {"style": {"type": "string", "enum": HOOK_STYLES}, "text": s, "narration": s}
+                }
+            },
             "scenes": {
                 "type": "array",
                 "items": {
@@ -280,6 +332,7 @@ fn system_prompt(cfg: &Config, t: &Template, seconds: u32, lang: &str) -> String
         .replace("{audience}", &cfg.channel.audience)
         .replace("{language}", language)
         .replace("{cta}", &cta(cfg, lang))
+        .replace("{intro}", &intro_rule(cfg))
         .replace("{words}", &words_for(seconds, lang).to_string())
         .replace("{seconds}", &seconds.to_string());
     format!("{base}\n{}", t.guide).replace("{icons}", &crate::icons::GENERIC.join(", "))
@@ -404,6 +457,32 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             ..Default::default()
         });
     }
+    // hook: giữ đúng 3 kiểu, theo thứ tự A câu thoại, B khoảnh khắc, C vấn đề
+    let mut hooks: Vec<Hook> = vec![];
+    for st in HOOK_STYLES {
+        if let Some(h) = s
+            .hooks
+            .iter()
+            .find(|h| h.style.trim().eq_ignore_ascii_case(st) && !h.narration.trim().is_empty())
+        {
+            hooks.push(Hook {
+                style: st.into(),
+                text: h.text.trim().to_string(),
+                narration: h.narration.trim().to_string(),
+            });
+        }
+    }
+    // hook A phải khớp lời cảnh đầu (AI hay viết cảnh đầu dài hơn hook) → lấy bản đầy đủ
+    if let (Some(h), Some(first)) = (hooks.first_mut(), s.scenes.first()) {
+        let f = first.narration.trim();
+        if h.style == "quote"
+            && f.len() > h.narration.len()
+            && f.starts_with(h.narration.trim_end_matches(['.', '?', '!']))
+        {
+            h.narration = f.to_string();
+        }
+    }
+    s.hooks = hooks;
     s.hashtags = s
         .hashtags
         .iter()
@@ -421,6 +500,18 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
 }
 
 impl Script {
+    /// Kịch bản dùng hook thứ `i` cho cảnh mở đầu (phần sau giữ nguyên)
+    pub fn with_hook(&self, i: usize) -> Script {
+        let mut s = self.clone();
+        if let (Some(h), Some(first)) = (self.hooks.get(i), s.scenes.first_mut()) {
+            first.narration = h.narration.clone();
+            if !h.text.trim().is_empty() {
+                first.text = h.text.clone();
+            }
+        }
+        s
+    }
+
     /// Nội dung đăng bài: caption + hashtag
     pub fn post_text(&self) -> String {
         format!("{}\n\n{}", self.caption.trim(), self.hashtags.join(" "))
@@ -469,6 +560,59 @@ mod tests {
         assert_eq!(n.scenes[1].kind, "stock");
         assert_eq!(n.scenes.last().unwrap().kind, "outro");
         assert_eq!(n.hashtags, vec!["#docker", "#IT"]);
+    }
+
+    #[test]
+    fn hooks_ordered_and_swapped_into_first_scene() {
+        let sc = Script {
+            title: "T".into(),
+            scenes: vec![
+                Scene {
+                    kind: "hook".into(),
+                    narration: "cũ".into(),
+                    text: "cũ".into(),
+                    ..Default::default()
+                },
+                Scene {
+                    kind: "outro".into(),
+                    narration: "kết".into(),
+                    ..Default::default()
+                },
+            ],
+            hooks: vec![
+                Hook {
+                    style: "problem".into(),
+                    text: "C".into(),
+                    narration: "Nếu bạn từng…".into(),
+                },
+                Hook {
+                    style: "Quote".into(),
+                    text: "A".into(),
+                    narration: "\"Thôi dẹp đi em.\"".into(),
+                },
+                Hook {
+                    style: "moment".into(),
+                    text: "".into(),
+                    narration: "11 giờ đêm…".into(),
+                },
+                Hook {
+                    style: "lạ".into(),
+                    text: "".into(),
+                    narration: "x".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let n = normalize(sc, &Config::default(), "vi");
+        assert_eq!(
+            n.hooks.iter().map(|h| h.style.as_str()).collect::<Vec<_>>(),
+            vec!["quote", "moment", "problem"]
+        );
+        let b = n.with_hook(1);
+        assert_eq!(b.scenes[0].narration, "11 giờ đêm…");
+        assert_eq!(b.scenes[0].text, "cũ"); // hook không có chữ thì giữ chữ cũ
+        assert_eq!(b.scenes[1].narration, "kết");
+        assert_eq!(n.with_hook(2).scenes[0].text, "C");
     }
 
     #[test]

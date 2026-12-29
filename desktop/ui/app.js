@@ -182,6 +182,32 @@ function sceneHtml(sc, i, n) {
   </div>`;
 }
 
+const HOOK_LABEL = { quote: "Câu thoại", moment: "Khoảnh khắc tệ nhất", problem: "Gọi tên vấn đề" };
+const HOOK_HINT = {
+  quote: 'Mở bằng nguyên văn 1 câu nói thật. VD: "Thôi dẹp đi em." Chồng tớ nói câu đó đúng ngày tớ lỗ 20 triệu.',
+  moment: "Thời điểm + hành động + cảm xúc. VD: 11 giờ đêm, tớ ngồi đếm hàng tồn và bật khóc.",
+  problem: "Gọi tên nỗi đau người xem. VD: Nếu bạn từng lỗ vì nhập hàng theo cảm tính, nghe tớ kể chuyện này.",
+};
+function hooksHtml(s, p) {
+  const hooks = [...(s.hooks || [])];
+  for (const st of ["quote", "moment", "problem"]) if (!hooks.some((h) => h.style === st)) hooks.push({ style: st, text: "", narration: "" });
+  const sel = p.hook || 0;
+  return `<div class="card" id="hooks">
+    <div class="row between"><h3 style="margin:0">3 cách mở đầu (hook) — thử A/B/C</h3><span class="muted small">Phần sau hook giữ nguyên. Chọn bản chính để dựng 1 video.</span></div>
+    ${hooks
+      .slice(0, 3)
+      .map((h, i) => {
+        const n = (h.narration || "").split(/\s+/).filter(Boolean).length;
+        return `<div class="hook" data-h="${i}" data-style="${h.style}" style="border-top:1px solid var(--border);padding:10px 0">
+        <div class="row"><label class="inline"><input type="radio" name="hook-main" value="${i}" ${i === sel ? "checked" : ""}> <b>Bản ${"ABC"[i]}</b> · ${HOOK_LABEL[h.style]}</label>
+        <span class="muted small" style="flex:1">${HOOK_HINT[h.style]}</span><span class="small ${n > 15 ? "" : "muted"}" style="${n > 15 ? "color:var(--warning)" : ""}">${n}/15 từ</span></div>
+        <div class="two" style="grid-template-columns:1fr 260px;margin-top:6px"><textarea class="prose" rows="2" data-hk="narration" placeholder="Lời đọc hook (dưới 15 từ)">${esc(h.narration)}</textarea>
+        <input type="text" data-hk="text" value="${esc(h.text)}" placeholder="Chữ lớn trên màn hình"></div></div>`;
+      })
+      .join("")}
+  </div>`;
+}
+
 function renderEditor() {
   const p = cur.project;
   const s = p.script || { title: "", caption: "", hashtags: [], scenes: [] };
@@ -197,6 +223,7 @@ function renderEditor() {
       <div class="row" style="margin-top:10px"><label class="inline small">Giọng đọc <select id="ed-voice">${voiceOptions(p.voice || CFG.voice.voice, p.language || "vi")}</select></label><button class="btn icon" id="ed-voice-play" aria-label="Nghe thử giọng">▶ Nghe thử</button></div>
       <div class="muted small" style="margin-top:8px">${s.scenes.length} cảnh · ${words} từ · khoảng ${Math.round(words / 3)} giây</div>
     </div>
+    ${hooksHtml(s, p)}
     <div id="scenes">${s.scenes.map((sc, i) => sceneHtml(sc, i, s.scenes.length)).join("")}</div>
     <button class="btn" id="add-scene">+ Thêm cảnh</button>
     <div class="card" style="margin-top:16px">
@@ -208,6 +235,7 @@ function renderEditor() {
       <button class="btn" id="ed-rewrite">Viết lại bằng AI…</button>
       <span style="flex:1"></span>
       <span class="muted small" id="ed-saved"></span>
+      <button class="btn big" id="ed-render-ab" title="Dựng 3 video chỉ khác hook + 1 video ghép 3 hook có nhãn A/B/C">Dựng 3 bản A/B/C</button>
       <button class="btn primary big" id="ed-render">${p.status === "done" ? "Dựng lại video" : "Dựng video"}</button>
     </div>`;
   bindEditor();
@@ -218,6 +246,16 @@ function readScript() {
   s.title = $("#ed-title").value;
   s.caption = $("#ed-caption").value;
   s.hashtags = $("#ed-tags").value.split(/\s+/).filter(Boolean);
+  s.hooks = $$("#hooks .hook")
+    .map((el) => ({ style: el.dataset.style, narration: $('[data-hk="narration"]', el).value.trim(), text: $('[data-hk="text"]', el).value.trim() }))
+    .filter((h) => h.narration);
+  // cảnh mở đầu luôn đồng bộ với hook đang chọn làm bản chính
+  const mainIdx = +($('input[name="hook-main"]:checked')?.value || 0);
+  const mh = s.hooks[mainIdx] || s.hooks[0];
+  if (mh && s.scenes[0]) {
+    s.scenes[0].narration = mh.narration;
+    if (mh.text) s.scenes[0].text = mh.text;
+  }
   $$("#scenes .scene").forEach((el) => {
     const sc = s.scenes[+el.dataset.i];
     if (["stick", "toon"].includes(sc.type) || ["stick", "toon"].includes($('[data-k="type"]', el).value)) {
@@ -245,7 +283,8 @@ async function saveNow() {
   clearTimeout(saveTimer);
   if (!cur) return;
   const script = readScript();
-  cur.project = await call("save_script", { id: cur.project.id, script, voice: $("#ed-voice")?.value || null });
+  const hook = +($('input[name="hook-main"]:checked')?.value || 0);
+  cur.project = await call("save_script", { id: cur.project.id, script, voice: $("#ed-voice")?.value || null, hook });
   $("#ed-saved").textContent = "Đã lưu";
 }
 
@@ -260,6 +299,10 @@ function bindEditor() {
   };
   $("#editor").addEventListener("change", async (e) => {
     if (e.target.id === "ed-voice" || e.target.dataset.a) return saveNow();
+    if (e.target.name === "hook-main") {
+      await saveNow();
+      return renderEditor();
+    }
     if (e.target.matches('select[data-k="type"]')) {
       cur.project.script = readScript();
       await saveNow();
@@ -296,6 +339,15 @@ function bindEditor() {
     cur.project = await call("rewrite", { id: cur.project.id, note }, "Đã viết lại kịch bản");
     renderEditor();
   };
+  $("#ed-render-ab").onclick = async () => {
+    await saveNow();
+    const id = cur.project.id;
+    try {
+      await call("render_ab", { id }, "Xong 3 bản A/B/C");
+    } finally {
+      if (cur && cur.project.id === id) await openProject(id);
+    }
+  };
   $("#ed-render").onclick = async () => {
     await saveNow();
     const id = cur.project.id;
@@ -322,8 +374,10 @@ function renderSide() {
   $("#side-info").innerHTML = `
     ${p.status === "error" ? `<div class="card" style="border-color:var(--danger)"><b style="color:var(--danger)">Lỗi khi dựng</b><div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(p.error)}</div></div>` : ""}
     ${p.status === "done" ? `<div class="row wrap" style="margin-bottom:12px"><button class="btn" id="sd-open">Mở video</button><button class="btn" id="sd-dir">Mở thư mục</button></div>` : ""}
+    ${(p.variants || []).length ? `<div class="card"><h3>Bản thử hook</h3><div class="row wrap">${p.variants.map((v) => `<button class="btn" data-vid="${esc(v.video)}">Bản ${v.label} · ${HOOK_LABEL[v.style] || ""}</button>`).join("")}${p.hooks_reel ? `<button class="btn" data-vid="${esc(p.hooks_reel)}">So sánh 3 hook</button>` : ""}</div><div class="muted small" style="margin-top:8px">Đăng 3 bản (hoặc video so sánh) rồi xem bản nào giữ người xem lâu nhất ở 3 giây đầu.</div></div>` : ""}
     ${post ? `<div class="card"><div class="row between"><h3 style="margin:0">Nội dung đăng</h3><button class="btn icon" id="sd-copy">Sao chép</button></div><div class="post" style="margin-top:8px">${esc(post)}</div></div>` : ""}
     <div class="muted small">Đăng lên TikTok/Reels: nhớ bật nhãn "Nội dung do AI tạo" nếu dùng hình người hoặc cảnh trông như thật.</div>`;
+  $$("[data-vid]").forEach((b) => (b.onclick = () => ($("#phone").innerHTML = `<video controls autoplay playsinline src="${fileSrc(b.dataset.vid)}?v=${Date.now()}"></video>`)));
   $("#sd-copy") && ($("#sd-copy").onclick = () => navigator.clipboard.writeText(post).then(() => toast("Đã sao chép")));
   $("#sd-open") && ($("#sd-open").onclick = () => T.opener.openPath(p.video));
   $("#sd-dir") && ($("#sd-dir").onclick = () => T.opener.revealItemInDir(p.video));
@@ -499,6 +553,7 @@ async function renderSettings() {
       ${field("@handle", "channel.handle", "text", { placeholder: "@kenhcuaban", help: "In mờ trên video và ở màn hình kết" })}
       ${field("Người xem", "channel.audience", "textarea", { help: "AI dùng để chọn giọng văn" })}
       ${field("Câu kêu gọi cuối video", "channel.cta")}
+      ${field("Câu chào sau hook", "channel.intro", "text", { placeholder: "Mình là Sơn, series 30 ngày học Docker, ngày {date}.", help: "Tuỳ chọn. Đọc ngay sau hook ở mọi video. {date} = ngày hôm nay (vd 29/12)." })}
     </div>
     <h2>AI viết kịch bản</h2><div class="card">
       <div style="padding:10px 0"><div class="muted small" style="margin-bottom:6px">Nhà cung cấp miễn phí (chuẩn OpenAI), thử lần lượt từ trên xuống, lỗi hoặc hết lượt thì chuyển nhà kế tiếp, cuối cùng mới tới Claude.</div>

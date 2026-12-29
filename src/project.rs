@@ -23,6 +23,15 @@ pub struct Project {
     /// Giọng đọc riêng của video (trống = theo Cài đặt)
     #[serde(default)]
     pub voice: Option<String>,
+    /// Hook dùng cho video chính (0 = A, 1 = B, 2 = C)
+    #[serde(default)]
+    pub hook: usize,
+    /// Các bản thử hook A/B/C đã dựng
+    #[serde(default)]
+    pub variants: Vec<Variant>,
+    /// Video ghép 3 đoạn hook để so sánh
+    #[serde(default)]
+    pub hooks_reel: Option<String>,
     /// Ngôn ngữ video: "vi" | "en"
     #[serde(default = "d_vi")]
     pub language: String,
@@ -33,6 +42,17 @@ pub struct Project {
     pub duration: f64,
     #[serde(default)]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Variant {
+    /// "A" | "B" | "C"
+    pub label: String,
+    pub style: String,
+    pub video: String,
+    /// thời điểm hết hook (giây)
+    pub hook_end: f64,
+    pub duration: f64,
 }
 
 fn d_vi() -> String {
