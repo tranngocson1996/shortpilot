@@ -187,7 +187,9 @@ pub async fn speak_any(
     rate: &str,
     pitch: &str,
 ) -> Result<Speech> {
-    if crate::eleven::is_eleven_voice(voice) {
+    if crate::systts::is_sys_voice(voice) {
+        crate::systts::speak(text, voice, rate).await
+    } else if crate::eleven::is_eleven_voice(voice) {
         crate::eleven::speak(http, &keys.eleven, text, voice, rate).await
     } else if crate::google_tts::is_google_voice(voice) {
         crate::google_tts::speak(http, &keys.google, text, voice, rate).await

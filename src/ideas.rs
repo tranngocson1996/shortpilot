@@ -137,7 +137,10 @@ impl Engine {
                     title: x["title"].as_str()?.to_string(),
                     angle: x["angle"].as_str().unwrap_or("").to_string(),
                     why: x["why"].as_str().unwrap_or("").to_string(),
-                    template: if ready.contains(&t) {
+                    // tin từ GitHub Trending → dạng review repo
+                    template: if src.is_some_and(|c| c.source == crate::sources::TRENDING) {
+                        "repo_review".into()
+                    } else if ready.contains(&t) {
                         t
                     } else {
                         "it_explain".into()

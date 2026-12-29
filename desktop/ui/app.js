@@ -14,7 +14,8 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
+const TONES_UI = { "": "Mặc định", red: "Đỏ (vấn đề, cảnh báo)", green: "Xanh lá (điểm tốt)", blue: "Xanh dương", orange: "Cam", purple: "Tím", yellow: "Vàng" };
 const SETTINGS = { office: "Văn phòng", home: "Trong nhà", street: "Đường phố", classroom: "Lớp học (bảng đen)", server_room: "Phòng server", space: "Vũ trụ", park: "Công viên", stage: "Sân khấu", globe: "Địa cầu" };
 const CAMERAS = { "": "Tự động", dolly: "Đẩy vào", orbit: "Xoay quanh", pan: "Lia ngang", close: "Cận cảnh", wide: "Toàn cảnh" };
 const POSES = { stand: "Đứng", point: "Chỉ tay", think: "Suy nghĩ", shrug: "Nhún vai", wave: "Vẫy tay", laptop: "Gõ laptop", celebrate: "Ăn mừng", facepalm: "Ôm mặt", run: "Chạy" };
@@ -111,6 +112,7 @@ function renderTemplates() {
   const desc = () => {
     const t = TEMPLATES.find((t) => t.id === $("#tpl").value);
     $("#tpl-desc").textContent = t?.description || "";
+    $("#topic").placeholder = t?.id === "repo_review" ? "Dán link repo, ví dụ: https://github.com/opendatalab/MinerU (có thể thêm ghi chú: review cho người mới, nhấn mạnh bảo mật…)" : "Ví dụ: Docker là gì? Giải thích cho người mới bằng ví dụ đời thường";
     // mỗi thể loại có giọng hợp sẵn (IT: giọng nam), người dùng vẫn đổi được
     const lang = $("#lang").value;
     $("#voice").innerHTML = voiceOptions(lang === "en" ? EN_VOICE : t?.voice || CFG.voice.voice, lang);
@@ -155,10 +157,18 @@ function sceneHtml(sc, i, n) {
     k === "toon"
       ? `<div class="two" style="grid-template-columns:1fr 1fr"><div><label>Bối cảnh 3D</label><select data-k="setting">${opt(SETTINGS, sc.setting || "park")}</select></div><div><label>Camera</label><select data-k="camera">${opt(CAMERAS, sc.camera || "")}</select></div></div>`
       : "";
+  const repoExtra = ["repo_intro", "readme", "usecase", "ask"].includes(k)
+    ? `${k === "readme" ? `<label>Câu trích nguyên văn trong README để zoom + khoanh</label><input type="text" data-k="focus" value="${esc(sc.focus)}" placeholder="Copy đúng 1 câu ngắn trong README">` : ""}
+       <label>Màu nhấn</label><select data-k="tone">${opt(TONES_UI, sc.tone || "")}</select>
+       <div class="muted small" style="margin-top:4px">Tiêu đề 2 màu: viết "Dòng trắng|dòng màu", ví dụ "Agent thường|bị chặn ở đâu?"</div>`
+    : "";
   const itemLabel = {
     bullets: "Các ý (mỗi dòng 1 ý)",
     terminal: 'Các dòng terminal (lệnh bắt đầu bằng "$ ")',
     diagram: "Các bước (mỗi dòng 1 bước, 2–4 bước)",
+    repo_intro: "Nhãn (mỗi dòng 1 nhãn, có emoji đầu)",
+    readme: "Nhãn dưới khung README (mỗi dòng 1 nhãn, có emoji đầu)",
+    usecase: "Dòng ví dụ minh hoạ (tuỳ chọn)",
     compare: 'Mỗi dòng dạng "A | B" — dòng đầu là tên 2 thứ, các dòng sau là điểm khác nhau',
   }[k];
   if (itemLabel)
@@ -175,6 +185,7 @@ function sceneHtml(sc, i, n) {
     <label>Chữ trên màn hình</label><input type="text" data-k="text" value="${esc(sc.text)}">
     ${extra}
     ${toonExtra}
+    ${repoExtra}
     ${k === "stick" || k === "toon" ? actorsHtml(sc) : ""}
     ${k === "toon" ? `<label>Chữ trên bảng (chỉ dùng ở bối cảnh Lớp học, mỗi dòng 1 ý)</label><textarea rows="2" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>` : ""}
     ${["code", "terminal", "outro"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
@@ -328,7 +339,7 @@ function bindEditor() {
   $("#add-scene").onclick = async () => {
     const s = readScript();
     const at = s.scenes.length && s.scenes[s.scenes.length - 1].type === "outro" ? s.scenes.length - 1 : s.scenes.length;
-    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [], actors: [], setting: "", camera: "" });
+    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [], actors: [], setting: "", camera: "", focus: "", tone: "" });
     cur.project.script = s;
     renderEditor();
   };
@@ -617,8 +628,8 @@ async function loadVoices() {
     // nam trước (IT hợp giọng nam), rồi nữ; ghi rõ nhà cung cấp
     vs.sort((a, b) => (a.gender === b.gender ? 0 : a.gender === "Male" ? -1 : 1) || a.provider.localeCompare(b.provider));
     VOICES = vs.map((v) => {
-      const name = v.name && v.provider === "ElevenLabs" ? v.name : v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
-      const prov = { Edge: "Edge, miễn phí", Google: "Google", ElevenLabs: "ElevenLabs" }[v.provider] || v.provider;
+      const name = v.name && (v.provider === "ElevenLabs" || v.provider === "Hệ thống") ? v.name : v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
+      const prov = { Edge: "Edge, miễn phí", Google: "Google", ElevenLabs: "ElevenLabs", "Hệ thống": "máy, không cần mạng" }[v.provider] || v.provider;
       return [v.id, `${name} — ${v.gender === "Female" ? "nữ" : "nam"} (${prov})`, v.locale];
     });
     if (!VOICES.length) throw new Error("rỗng");

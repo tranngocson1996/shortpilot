@@ -353,6 +353,7 @@ async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
             Err(e) => tracing::warn!("Không lấy được giọng Google: {e:#}"),
         }
     }
+    out.extend(shortpilot::systts::voices(&locale).await.into_iter().map(|v| json!({"id": v.id, "gender": v.gender, "locale": v.locale, "provider": "Hệ thống", "name": v.name})));
     let ek = eng.cfg.secrets.elevenlabs_key.trim().to_string();
     if !ek.is_empty() && locale.starts_with("vi") {
         match shortpilot::eleven::voices(&eng.http, &ek).await {

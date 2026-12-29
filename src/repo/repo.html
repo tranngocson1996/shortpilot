@@ -1,0 +1,236 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>html,body{margin:0;background:#000}</style></head>
+<body>
+<script type="module">
+// ShortPilot — dạng "review repo GitHub": nền tối có hạt sáng, tiêu đề 2 màu, khung trình duyệt chứa ảnh
+// README thật, camera cuộn/zoom tới đoạn quan trọng và khoanh lại, nhãn nảy lên, mục "01 — ÁP DỤNG", câu hỏi cuối.
+const post = (p, b) => fetch(p, { method: 'POST', body: b });
+window.onerror = (m, s, l, c, e) => { post('/error', `${m} @${l}:${c} ${(e && e.stack) || ''}`); };
+window.onunhandledrejection = (e) => { post('/error', String(e.reason && (e.reason.stack || e.reason))); };
+
+const spec = await (await fetch('/spec.json')).json();
+const W = 1080, H = 1920, FPS = spec.fps || 30;
+const FONT = `"Be Vietnam Pro", "SF Pro Display", "Segoe UI", "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+const MONO = `"JetBrains Mono", Menlo, Consolas, monospace`;
+const TONES = { red: '#ff6b57', blue: '#4f9dff', green: '#3ddc84', orange: '#ffb020', purple: '#b18cff', yellow: '#ffd54a' };
+const tone = (t) => TONES[t] || TONES.blue;
+
+const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => { t = clamp(t, 0, 1); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+const back = (t) => { t = clamp(t, 0, 1); const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+async function img(src) { const i = new Image(); i.src = src; await i.decode(); return i; }
+
+const readme = spec.readme ? await img(spec.readme.url) : null;
+const avatar = spec.repo && spec.repo.avatar ? await img(spec.repo.avatar).catch(() => null) : null;
+const RW = spec.readme ? spec.readme.w : 860; // bề rộng README (px CSS); ảnh gấp đôi
+const RH = spec.readme ? spec.readme.h : 3000;
+const SC = readme ? readme.width / RW : 2;
+
+// hạt sáng nền (cố định theo seed)
+let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+const dots = Array.from({ length: 70 }, () => ({ x: rnd() * W, y: rnd() * H, r: 1 + rnd() * 2.2, v: 4 + rnd() * 10, p: rnd() * 6 }));
+function background(t) {
+  g.fillStyle = '#060a14'; g.fillRect(0, 0, W, H);
+  for (const [x, y, r, c] of [[200, 520, 620, 'rgba(56,104,255,0.16)'], [900, 1350, 700, 'rgba(140,80,255,0.12)'], [540, 1900, 600, 'rgba(0,180,255,0.08)']]) {
+    const gr = g.createRadialGradient(x, y + Math.sin(t * 0.3) * 30, 0, x, y, r); gr.addColorStop(0, c); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  }
+  for (const d of dots) {
+    const y = (d.y - t * d.v + H * 10) % H;
+    g.globalAlpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.5 + d.p));
+    g.fillStyle = '#9fc3ff'; g.beginPath(); g.arc(d.x, y, d.r, 0, Math.PI * 2); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+function wrap(text, maxW) {
+  const out = []; let cur = '';
+  for (const w of (text || '').split(/\s+/).filter(Boolean)) { const t = cur ? cur + ' ' + w : w; if (g.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t; }
+  if (cur) out.push(cur); return out;
+}
+// tiêu đề 2 màu: "Dòng trắng|dòng màu"
+function title(text, x, y, size, color, t, delay = 0, align = 'left') {
+  const k = easeOut((t - delay) / 0.4); if (k <= 0) return y;
+  const parts = (text || '').split('|');
+  g.save(); g.globalAlpha = k; g.translate(0, (1 - k) * 34); g.textAlign = align; g.textBaseline = 'alphabetic';
+  let fs = size; g.font = `900 ${fs}px ${FONT}`;
+  const maxW = W - 2 * 64;
+  while (fs > 48 && parts.some((p) => g.measureText(p.trim()).width > maxW * 1.6)) { fs -= 4; g.font = `900 ${fs}px ${FONT}`; }
+  parts.forEach((p, i) => {
+    for (const line of wrap(p.trim(), maxW)) {
+      g.fillStyle = i === 0 ? '#ffffff' : color;
+      g.fillText(line, align === 'center' ? W / 2 : x, y + fs); y += fs * 1.14;
+    }
+  });
+  g.restore();
+  return y + fs * 0.3;
+}
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+
+// nhãn (chip) có emoji
+function chips(items, x0, y0, color, t, start = 0.6, gap = 0.25, cols = 0) {
+  g.font = `800 40px ${FONT}`;
+  let x = x0, y = y0; const hgt = 76;
+  items.forEach((it, i) => {
+    const k = back((t - start - i * gap) / 0.35); if (k <= 0.01) return;
+    const w = cols ? (W - 2 * x0 - (cols - 1) * 20) / cols : g.measureText(it).width + 56;
+    if (!cols && x + w > W - x0) { x = x0; y += hgt + 16; }
+    if (cols) { x = x0 + (i % cols) * (w + 20); y = y0 + Math.floor(i / cols) * (hgt + 18); }
+    g.save(); g.translate(x + w / 2, y + hgt / 2); g.scale(k, k); g.translate(-(x + w / 2), -(y + hgt / 2));
+    rr(x, y, w, hgt, 18); g.fillStyle = 'rgba(255,255,255,0.05)'; g.fill(); g.lineWidth = 3; g.strokeStyle = color; g.stroke();
+    g.fillStyle = '#ffffff'; g.textAlign = cols ? 'left' : 'center'; g.textBaseline = 'middle';
+    g.fillText(it, cols ? x + 26 : x + w / 2, y + hgt / 2 + 2); g.restore();
+    if (!cols) x += w + 16;
+  });
+}
+
+// ---------------- khung trình duyệt + README ----------------
+const CARD = { x: 60, y: 300, w: 960, h: 780, bar: 64 };
+let camEnd = { left: 0, top: 0, zoom: 1 }; // vị trí camera cuối cảnh trước (cho mượt giữa các cảnh)
+function camFor(rect, k = 0) {
+  // không tìm thấy câu cần khoanh: vẫn cuộn tới đoạn khác nhau theo thứ tự cảnh
+  if (!rect) { const viewH = ((CARD.h - CARD.bar) / CARD.w) * RW; return { left: 0, top: clamp(500 + k * 900, 0, Math.max(0, RH - viewH)), zoom: 1 }; }
+  const [rx, ry, rw, rh] = rect;
+  // zoom sát như quay màn hình thật: chữ dài có thể tràn mép phải
+  const zoom = clamp((RW * 0.94) / (rw + 60), 1.35, 1.75);
+  const viewW = RW / zoom, viewH = ((CARD.h - CARD.bar) / CARD.w) * viewW;
+  const left = clamp(rx - 24, 0, RW - viewW);
+  const top = clamp(ry + rh / 2 - viewH * 0.45, 0, Math.max(0, RH - viewH));
+  return { left, top, zoom };
+}
+function browser(sd, t) {
+  const k = easeOut(t / 0.35);
+  const { x, y, w, h, bar } = CARD;
+  g.save(); g.globalAlpha = sd.first_card ? k : 1; g.translate(0, sd.first_card ? (1 - k) * 40 : 0);
+  // bóng + khung
+  g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 40; rr(x, y, w, h, 22); g.fillStyle = '#ffffff'; g.fill(); g.shadowBlur = 0;
+  g.save(); rr(x, y, w, h, 22); g.clip();
+  // thanh địa chỉ
+  g.fillStyle = '#1b2130'; g.fillRect(x, y, w, bar);
+  ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(x + 34 + i * 30, y + bar / 2, 9, 0, Math.PI * 2); g.fill(); });
+  rr(x + 140, y + 12, w - 170, bar - 24, 20); g.fillStyle = '#0f1420'; g.fill();
+  g.fillStyle = '#c9d4e5'; g.font = `600 27px ${FONT}`; g.textBaseline = 'middle'; g.textAlign = 'left';
+  const name = (spec.repo && spec.repo.full_name) || '';
+  g.fillText(`🔒 github.com · ${name.split('/').pop()} / README`, x + 166, y + bar / 2 + 1);
+  // README theo camera
+  const target = camFor(sd.rect, sd.card_no || 0);
+  const m = ease(t / 0.9);
+  const drift = 1 + 0.03 * clamp((t - 0.9) / Math.max(sd.dur - 0.9, 0.1), 0, 1);
+  const cam = { left: lerp(camEnd.left, target.left, m), top: lerp(camEnd.top, target.top, m), zoom: lerp(camEnd.zoom, target.zoom, m) * drift };
+  const viewW = RW / cam.zoom, viewH = ((h - bar) / w) * viewW;
+  if (readme) g.drawImage(readme, cam.left * SC, cam.top * SC, viewW * SC, viewH * SC, x, y + bar, w, h - bar);
+  // khoanh đoạn quan trọng
+  if (sd.rect && t > 0.85) {
+    const [rx, ry, rw, rh] = sd.rect; const s = w / viewW;
+    const bx = x + (rx - cam.left) * s - 10, by = y + bar + (ry - cam.top) * s - 8, bw = rw * s + 20, bh = rh * s + 16;
+    const p = easeOut((t - 0.85) / 0.45);
+    g.save(); g.lineWidth = 5; g.strokeStyle = tone(sd.tone); g.shadowColor = tone(sd.tone); g.shadowBlur = 18;
+    const per = 2 * (bw + bh); g.setLineDash([per * p, per]); rr(bx, by, bw, bh, 14); g.stroke();
+    g.globalAlpha = 0.08 * p; g.fillStyle = tone(sd.tone); g.fill(); g.restore();
+  }
+  g.restore(); g.restore();
+  return { end: target };
+}
+
+// ---------------- các loại cảnh ----------------
+function sceneIntro(sd, t) {
+  const r = spec.repo || {};
+  const k = easeOut(t / 0.4);
+  g.save(); g.globalAlpha = k;
+  // avatar + tên repo
+  const ax = 64, ay = 300;
+  g.save(); rr(ax, ay, 116, 116, 28); g.fillStyle = '#121a2b'; g.fill(); g.clip(); if (avatar) g.drawImage(avatar, ax, ay, 116, 116); g.restore();
+  g.fillStyle = '#4f9dff'; g.font = `800 58px ${FONT}`; g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.fillText((r.full_name || '').split('/').pop(), ax + 140, ay + 40);
+  g.fillStyle = '#9aa8c0'; g.font = `600 32px ${FONT}`;
+  const meta = [`⭐ ${r.stars >= 1000 ? (r.stars / 1000).toFixed(1) + 'k' : r.stars || 0}`, r.language].filter(Boolean).join('  ·  ');
+  g.fillText(meta, ax + 140, ay + 92);
+  g.restore();
+  const y = title(sd.text, 64, 470, 104, tone(sd.tone), t, 0.15);
+  chips(sd.items || [], 60, Math.max(y + 30, 760), tone(sd.tone), t, 0.7, 0.18, 2);
+}
+function sceneReadme(sd, t) {
+  title(sd.text, 64, 110, 80, tone(sd.tone), t);
+  const r = browser(sd, t);
+  chips(sd.items || [], 60, CARD.y + CARD.h + 30, tone(sd.tone), t, 1.1, 0.3);
+  return r;
+}
+let useNo = 0;
+function sceneUse(sd, t) {
+  const k = easeOut(t / 0.35);
+  g.save(); g.globalAlpha = k;
+  g.font = `800 40px ${FONT}`; g.fillStyle = tone(sd.tone); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText(`${String(sd.use_no).padStart(2, '0')} — ${spec.lang === 'en' ? 'USE CASE' : 'ÁP DỤNG'}`, 64, 330);
+  g.restore();
+  const y = title(sd.text, 64, 360, 96, tone(sd.tone), t, 0.1);
+  const items = sd.items || [];
+  if (items.length) {
+    const top = Math.max(y + 40, 640), rowH = 92, h = 50 + items.length * rowH;
+    const kk = easeOut((t - 0.5) / 0.4);
+    g.save(); g.globalAlpha = kk; g.translate(0, (1 - kk) * 30);
+    rr(60, top, 960, h, 26); g.fillStyle = 'rgba(255,255,255,0.05)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 2; g.stroke();
+    items.forEach((it, i) => {
+      const a = easeOut((t - 0.8 - i * 0.3) / 0.3); if (a <= 0) return;
+      g.globalAlpha = kk * a;
+      const yy = top + 25 + i * rowH + rowH / 2;
+      g.fillStyle = tone(sd.tone); g.beginPath(); g.arc(110, yy, 10, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#e8eefc'; g.font = `700 42px ${FONT}`; g.textBaseline = 'middle'; g.fillText(it, 145, yy + 2);
+    });
+    g.restore();
+    g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = `500 28px ${FONT}`; g.textBaseline = 'alphabetic';
+    g.fillText(spec.lang === 'en' ? '* Illustrative example' : '* Ví dụ minh hoạ', 64, top + h + 50);
+  }
+}
+function sceneAsk(sd, t) {
+  const k = back((t - 0.2) / 0.45); if (k <= 0) return;
+  g.font = `800 66px ${FONT}`;
+  const lines = wrap(sd.text, 760); const w = Math.min(900, Math.max(...lines.map((l) => g.measureText(l).width)) + 110), h = lines.length * 84 + 80;
+  const x = (W - w) / 2, y = 640;
+  g.save(); g.translate(W / 2, y + h); g.scale(k, k); g.translate(-W / 2, -(y + h));
+  g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 40;
+  rr(x, y, w, h, 46); g.fillStyle = '#ffffff'; g.fill();
+  g.beginPath(); g.moveTo(W / 2 - 30, y + h - 2); g.lineTo(W / 2 - 60, y + h + 70); g.lineTo(W / 2 + 30, y + h - 2); g.fill(); g.shadowBlur = 0;
+  g.fillStyle = '#111827'; g.textAlign = 'center'; g.textBaseline = 'top';
+  lines.forEach((l, i) => g.fillText(l, W / 2, y + 42 + i * 84));
+  g.restore();
+}
+function sceneOutro(sd, t) {
+  const y = title(sd.text, 64, 560, 92, tone(sd.tone || 'blue'), t, 0, 'center');
+  const k = back((t - 0.5) / 0.4); if (k <= 0) return;
+  const by = Math.max(y + 40, 820);
+  g.save(); g.translate(W / 2, by + 55); g.scale(k, k); g.translate(-W / 2, -(by + 55));
+  rr(W / 2 - 210, by, 420, 110, 55); g.fillStyle = tone(sd.tone || 'blue'); g.fill();
+  g.fillStyle = '#0b1020'; g.font = `900 52px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Follow', W / 2, by + 58);
+  if (spec.handle) { g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = `700 40px ${FONT}`; g.fillText(spec.handle, W / 2, by + 180); }
+  g.restore();
+}
+function handle() {
+  if (!spec.handle) return;
+  g.font = `700 32px ${FONT}`; g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,0.55)'; g.textBaseline = 'alphabetic'; g.fillText(spec.handle, W / 2, 230);
+}
+
+// ---------------- dựng ----------------
+for (const sd of spec.scenes) {
+  let endCam = null;
+  for (let f = 0; f < sd.frames; f++) {
+    const t = f / FPS;
+    background(t + sd.idx * 3);
+    if (sd.kind === 'repo_intro') sceneIntro(sd, t);
+    else if (sd.kind === 'usecase') sceneUse(sd, t);
+    else if (sd.kind === 'ask') sceneAsk(sd, t);
+    else if (sd.kind === 'outro') sceneOutro(sd, t);
+    else endCam = sceneReadme(sd, t).end;
+    handle();
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92));
+    await post(`/frame/${sd.idx}/${f}`, blob);
+  }
+  if (endCam) camEnd = endCam;
+}
+await post('/done', '');
+</script>
+</body>
+</html>

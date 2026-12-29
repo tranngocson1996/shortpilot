@@ -90,13 +90,44 @@ impl Engine {
                 .unwrap_or_else(|| script::default_voice(&t, lang)),
         );
         tracing::info!("Đang viết kịch bản: {}", p.topic);
-        let (sc, provider) =
-            script::write(&self.llm, &self.cfg, template, topic, seconds, None, lang).await?;
+        let mut topic_ai = topic.to_string();
+        if template == "repo_review" {
+            let r = crate::repo::parse_repo(topic).context(
+                "Thể loại review repo cần link GitHub, ví dụ https://github.com/owner/repo",
+            )?;
+            tracing::info!("Lấy thông tin repo {r}");
+            let (info, raw, html) = crate::repo::fetch(&self.http, &r).await?;
+            topic_ai = format!(
+                "Review repo GitHub: {} (⭐ {} sao, ngôn ngữ {})\nLink: {}\nMô tả: {}\nTopics: {}\nGhi chú của người dùng: {}\n\nREADME (nguyên văn, có thể bị cắt — chỉ để tham khảo; lời đọc, tiêu đề, nhãn vẫn viết bằng ngôn ngữ của video; riêng focus là câu chép NGUYÊN VĂN từ README):\n{}",
+                info.full_name,
+                info.stars,
+                info.language,
+                info.url,
+                info.description,
+                info.topics.join(", "),
+                topic.trim(),
+                crate::sources::truncate(&crate::repo::readme_digest(&raw), 5000)
+            );
+            std::fs::create_dir_all(p.dir(&self.data_dir))?;
+            std::fs::write(p.dir(&self.data_dir).join("readme.src.html"), html)?;
+            std::fs::write(p.dir(&self.data_dir).join("readme.src.md"), &raw)?;
+            p.repo = Some(info);
+            // lưu ngữ cảnh đầy đủ để "Viết lại" vẫn có README
+            std::fs::write(p.dir(&self.data_dir).join("topic_ai.txt"), &topic_ai)?;
+        }
+        let (sc, provider) = script::write(
+            &self.llm, &self.cfg, template, &topic_ai, seconds, None, lang,
+        )
+        .await?;
         tracing::info!(
             "Kịch bản xong ({provider}): {} cảnh, {} từ",
             sc.scenes.len(),
             sc.word_count()
         );
+        let mut sc = sc;
+        if let Ok(raw) = std::fs::read_to_string(p.dir(&self.data_dir).join("readme.src.md")) {
+            crate::repo::fill_focus(&mut sc, &raw);
+        }
         p.script = Some(sc);
         p.provider = provider;
         p.status = "ready".into();
@@ -109,11 +140,13 @@ impl Engine {
         let mut p = Project::load(&self.data_dir, id)?;
         let old = p.script.clone().unwrap_or_default();
         tracing::info!("Đang viết lại kịch bản: {}", p.topic);
+        let topic_ai = std::fs::read_to_string(p.dir(&self.data_dir).join("topic_ai.txt"))
+            .unwrap_or_else(|_| p.topic.clone());
         let (sc, provider) = script::write(
             &self.llm,
             &self.cfg,
             &p.template,
-            &p.topic,
+            &topic_ai,
             p.seconds,
             Some((&old, note)),
             &p.language,
@@ -282,6 +315,7 @@ impl Engine {
             None => {
                 let sp = if crate::google_tts::is_google_voice(&v.voice)
                     || crate::eleven::is_eleven_voice(&v.voice)
+                    || crate::systts::is_sys_voice(&v.voice)
                 {
                     tts::speak_any(
                         &self.http,
@@ -328,6 +362,10 @@ impl Engine {
         }
         let ff = Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir)?;
         let dir = p.dir(&self.data_dir);
+        let mut sc = sc;
+        if let Ok(raw) = std::fs::read_to_string(dir.join("readme.src.md")) {
+            crate::repo::fill_focus(&mut sc, &raw);
+        }
         let work = dir.join("work");
         std::fs::create_dir_all(&work)?;
         // xoá hình cũ (giữ cache giọng đọc và media)
@@ -463,8 +501,12 @@ impl Engine {
         let mut events: Vec<(f64, Sfx)> = vec![(0.0, Sfx::Boom)];
         let bg = work.join("bg.png");
         scene::render_png(&scene::background_svg(&look), scene::W, scene::H, &bg)?;
+        // review repo: phụ đề kiểu ô màu, đặt thấp hơn
+        let repo_style = p.template == "repo_review";
         let mut seg_files: Vec<PathBuf> = vec![];
         let mut toon_scenes: Vec<serde_json::Value> = vec![];
+        let mut repo_scenes: Vec<serde_json::Value> = vec![];
+        let (mut use_no, mut seen_card, mut card_no) = (0, false, 0usize);
         for (i, scn) in sc.scenes.iter().enumerate() {
             tracing::info!("Dựng cảnh {}/{n} ({})", i + 1, scn.kind);
             let d = durs[i];
@@ -477,6 +519,37 @@ impl Engine {
             }
             if scn.kind == "outro" {
                 events.push((start + 0.15, Sfx::Ding));
+            }
+            if matches!(
+                scn.kind.as_str(),
+                "repo_intro" | "readme" | "usecase" | "ask"
+            ) || (repo_style && scn.kind == "outro")
+            {
+                // cảnh review repo: dựng sau bằng trình duyệt (trang repo.html)
+                if scn.kind == "usecase" {
+                    use_no += 1;
+                }
+                let chip_start = if scn.kind == "readme" { 1.1 } else { 0.7 };
+                let gap = if scn.kind == "readme" { 0.3 } else { 0.18 };
+                if scn.kind != "usecase" {
+                    for k in 0..scn.items.len().min(6) {
+                        events.push((start + chip_start + k as f64 * gap, Sfx::Pop));
+                    }
+                }
+                if scn.kind == "ask" {
+                    events.push((start + 0.25, Sfx::Pop));
+                }
+                let first_card = scn.kind == "readme" && !seen_card;
+                if scn.kind == "readme" {
+                    seen_card = true;
+                    card_no += 1;
+                }
+                repo_scenes.push(serde_json::json!({
+                    "idx": i, "kind": scn.kind, "frames": ((d + extra) * FPS as f64).ceil() as u64, "dur": d + extra,
+                    "text": scn.text, "items": scn.items, "tone": scn.tone, "focus": scn.focus, "use_no": use_no, "first_card": first_card, "card_no": card_no,
+                }));
+                seg_files.push(seg);
+                continue;
             }
             if scn.kind == "toon" {
                 // cảnh 3D: gom lại, dựng một lần bằng trình duyệt
@@ -518,6 +591,37 @@ impl Engine {
             ))
             .await?;
             seg_files.push(seg);
+        }
+        if !repo_scenes.is_empty() {
+            let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
+                "Dạng review repo cần trình duyệt Chrome hoặc Edge (Windows có sẵn Edge)",
+            )?;
+            let info = p.repo.clone().unwrap_or_default();
+            let html = std::fs::read_to_string(dir.join("readme.src.html")).unwrap_or_default();
+            let focus: Vec<String> = repo_scenes
+                .iter()
+                .map(|v| v["focus"].as_str().unwrap_or("").to_string())
+                .collect();
+            let mut readme = serde_json::Value::Null;
+            if !html.is_empty() {
+                tracing::info!("Chụp README {}", info.full_name);
+                let (_, h, rects) =
+                    crate::repo::shoot(&browser, &work, &info.full_name, &html, &focus).await?;
+                for (k, v) in repo_scenes.iter_mut().enumerate() {
+                    let r = rects.get(k).cloned().flatten();
+                    if v["kind"] == "readme" && r.is_none() && !focus[k].is_empty() {
+                        tracing::warn!("Không tìm thấy trong README: \"{}\"", focus[k]);
+                    }
+                    v["rect"] = serde_json::json!(r);
+                }
+                readme = serde_json::json!({"url": "/file/readme.png", "w": crate::repo::README_W, "h": h});
+            }
+            let spec = serde_json::json!({"page": "repo.html", "fps": FPS, "lang": p.language, "handle": look.handle, "repo": info, "readme": readme, "scenes": repo_scenes});
+            crate::toon::render_frames(&browser, &spec, &work).await?;
+            for rs in &repo_scenes {
+                let i = rs["idx"].as_u64().unwrap_or(0) as usize;
+                crate::toon::encode_scene(&ff, &work, i, &seg_files[i]).await?;
+            }
         }
         if !toon_scenes.is_empty() {
             let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
@@ -571,6 +675,7 @@ impl Engine {
             self.cfg.video.sub_words,
             &look.highlight,
             &work,
+            repo_style,
         )?;
         let subs_list = work.join("subs.txt");
         write_image_list(&subs_list, &subs)?;
@@ -599,6 +704,7 @@ impl Engine {
         let music = pick_music(&self.cfg);
         let enc = ff.encoder_args(&self.cfg.video.encoder).await;
         let mix = Mix {
+            sub_y: if repo_style { 1380 } else { scene::SUB_Y },
             music: music.as_deref(),
             music_vol: self.cfg.video.music_volume,
             sfx: has_sfx.then_some(sfx_wav.as_path()),
@@ -931,6 +1037,8 @@ fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path) -> Vec<String> {
 }
 
 pub struct Mix<'a> {
+    /// vị trí dải phụ đề (px từ trên xuống)
+    sub_y: u32,
     music: Option<&'a Path>,
     music_vol: f32,
     sfx: Option<&'a Path>,
@@ -1008,7 +1116,7 @@ fn final_args(
     };
     let mut video = format!(
         "[2:v]format=rgba,fps={FPS}[s];[0:v][s]overlay=0:{}:format=auto",
-        scene::SUB_Y
+        mix.sub_y
     );
     if let Some(color) = &mix.progress {
         // thanh tiến độ mảnh chạy từ trái sang phải ở mép trên

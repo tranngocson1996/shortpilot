@@ -78,7 +78,15 @@ pub struct Scene {
     /// Kiểu camera 3D: dolly | orbit | pan | close | wide
     #[serde(default)]
     pub camera: String,
+    /// Cảnh "readme": câu trích NGUYÊN VĂN trong README để zoom tới và khoanh lại
+    #[serde(default)]
+    pub focus: String,
+    /// Màu nhấn của cảnh: red | blue | green | orange | purple | yellow
+    #[serde(default)]
+    pub tone: String,
 }
+
+pub const TONES: [&str; 6] = ["red", "blue", "green", "orange", "purple", "yellow"];
 
 pub const SETTINGS: [&str; 9] = [
     "office",
@@ -108,8 +116,21 @@ pub struct Actor {
     pub say: String,
 }
 
-pub const SCENE_KINDS: [&str; 10] = [
-    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "stick", "toon", "outro",
+pub const SCENE_KINDS: [&str; 14] = [
+    "hook",
+    "bullets",
+    "diagram",
+    "compare",
+    "code",
+    "terminal",
+    "stock",
+    "stick",
+    "toon",
+    "repo_intro",
+    "readme",
+    "usecase",
+    "ask",
+    "outro",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,6 +213,16 @@ pub fn templates() -> Vec<Template> {
             voice: MALE,
             theme: "dark",
             guide: include_str!("prompts/toon3d.md"),
+        },
+        Template {
+            id: "repo_review",
+            group: "IT",
+            name: "Review repo GitHub",
+            description: "Dán link repo (hoặc lấy từ GitHub Trending): chụp README thật, zoom + khoanh đoạn hay, gợi ý cách áp dụng",
+            ready: true,
+            voice: MALE,
+            theme: "dark",
+            guide: include_str!("prompts/repo_review.md"),
         },
         Template {
             id: "aff_review",
@@ -288,7 +319,7 @@ fn schema() -> Value {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons", "actors", "setting", "camera"],
+                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons", "actors", "setting", "camera", "focus", "tone"],
                     "properties": {
                         "type": {"type": "string", "enum": SCENE_KINDS},
                         "narration": s,
@@ -300,6 +331,8 @@ fn schema() -> Value {
                         "icons": {"type": "array", "items": s},
                         "setting": s,
                         "camera": s,
+                        "focus": s,
+                        "tone": s,
                         "actors": {
                             "type": "array",
                             "items": {
@@ -421,6 +454,11 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
         if sc.kind == "toon" && !SETTINGS.contains(&sc.setting.as_str()) {
             sc.setting = "park".into();
         }
+        sc.tone = sc.tone.trim().to_lowercase();
+        if !TONES.contains(&sc.tone.as_str()) {
+            sc.tone = String::new();
+        }
+        sc.focus = sc.focus.trim().trim_matches('"').to_string();
         sc.camera = sc.camera.trim().to_lowercase();
         if !CAMERAS.contains(&sc.camera.as_str()) {
             sc.camera = String::new();
@@ -441,11 +479,15 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
     if let Some(first) = s.scenes.first_mut() {
         if !matches!(
             first.kind.as_str(),
-            "hook" | "code" | "terminal" | "stick" | "toon"
+            "hook" | "code" | "terminal" | "stick" | "toon" | "repo_intro" | "readme"
         ) {
             first.kind = "hook".into();
         }
-        if first.text.trim().is_empty() && first.kind != "stick" && first.kind != "toon" {
+        if first.text.trim().is_empty()
+            && first.kind != "stick"
+            && first.kind != "toon"
+            && first.kind != "repo_intro"
+        {
             first.text = s.title.clone();
         }
     }
@@ -482,6 +524,9 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             h.narration = f.to_string();
         }
     }
+    // hook trùng nhau (AI chép lại) thì bỏ bản trùng
+    let mut seen = std::collections::HashSet::new();
+    hooks.retain(|h| seen.insert(h.narration.to_lowercase()));
     s.hooks = hooks;
     s.hashtags = s
         .hashtags
@@ -622,7 +667,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            10
+            14
         );
     }
 }

@@ -11,6 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const PAGE: &str = include_str!("toon/toon.html");
+const REPO_PAGE: &str = include_str!("repo/repo.html");
 const THREE_MODULE: &str = include_str!("toon/three.module.min.js");
 const THREE_CORE: &str = include_str!("toon/three.core.min.js");
 
@@ -109,6 +110,15 @@ async fn handle(mut sock: tokio::net::TcpStream, st: Arc<Mutex<State>>) -> Resul
             "text/html; charset=utf-8",
             PAGE.as_bytes().to_vec(),
         ),
+        ("GET", "/repo.html") => (
+            "200 OK",
+            "text/html; charset=utf-8",
+            REPO_PAGE.as_bytes().to_vec(),
+        ),
+        ("GET", "/file/readme.png") => {
+            let p = st.lock().unwrap().dir.join("readme.png");
+            ("200 OK", "image/png", std::fs::read(p).unwrap_or_default())
+        }
         ("GET", "/three.module.min.js") => (
             "200 OK",
             "text/javascript",
@@ -209,7 +219,10 @@ pub async fn render_frames(browser: &Path, spec: &Value, work: &Path) -> Result<
         "--window-size=1080,1920",
     ])
     .arg(format!("--user-data-dir={}", profile.display()))
-    .arg(format!("http://127.0.0.1:{port}/toon.html"))
+    .arg(format!(
+        "http://127.0.0.1:{port}/{}",
+        spec["page"].as_str().unwrap_or("toon.html")
+    ))
     .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::null())
     .kill_on_drop(true);

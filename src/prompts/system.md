@@ -32,6 +32,12 @@ Các loại cảnh (type):
 - "stock": cảnh minh hoạ. text = một câu ngắn trên màn hình (tối đa 8 từ). icons = [1 icon minh hoạ].
 - "stick": cảnh người que (chỉ dùng khi thể loại yêu cầu). text = tiêu đề nhỏ (có thể rỗng); actors = 1–2 nhân vật, mỗi nhân vật có name (ngắn, ví dụ "Dev mới", "Senior", "Sếp"), pose (stand, point, think, shrug, wave, laptop, celebrate, facepalm, run), mood (neutral, happy, sad, angry, surprised, confused), say (câu trong bóng thoại, tối đa 10 từ, có thể rỗng); icons = [0–1 đạo cụ minh hoạ, ví dụ "docker", "server", "bug"]. Với loại cảnh khác, actors = [].
 - "toon": cảnh hoạt hình 3D (chỉ dùng khi thể loại yêu cầu). text = tiêu đề lớn trên màn hình (thường chỉ cảnh đầu có, các cảnh khác để rỗng); setting = bối cảnh (office, home, street, classroom, server_room, space, park, stage, globe); camera = dolly | orbit | pan | close | wide; actors = 0–2 nhân vật như cảnh "stick" (name gợi tả vai: "Dev", "Sếp", "Cô giáo", "Bác nông dân", "Bé Na"…; pose; mood; say); icons = 0–2 đạo cụ nổi; items = các dòng chữ trên bảng (chỉ khi setting = classroom). Với loại cảnh khác, setting và camera để rỗng.
+- Các cảnh review repo (chỉ dùng khi thể loại yêu cầu):
+  - "repo_intro": giới thiệu repo. text = tiêu đề 2 phần ngăn bởi "|" (phần sau tô màu), ví dụ "Cho AI “mắt”|nhìn Internet 👁"; items = 4–6 nhãn ngắn có emoji đầu, ví dụ "🔒 Reddit"; tone = màu nhấn.
+  - "readme": zoom vào README thật. text = tiêu đề 2 phần ngăn bởi "|" (ví dụ "Agent thường|bị chặn ở đâu?"); focus = một câu trích NGUYÊN VĂN, ngắn (4–10 từ) có thật trong README, đúng chỗ đang nói tới (để app tìm và khoanh lại); items = 1–3 nhãn có emoji (ví dụ "🔒 Cần đăng nhập"); tone = red khi nói vấn đề/cảnh báo, green khi nói điểm tốt, blue khi trung tính.
+  - "usecase": một cách áp dụng thực tế. text = emoji + tiêu đề 2 phần ngăn bởi "|", ví dụ "🔍 Nghiên cứu|thị trường"; items = 0–3 dòng ví dụ minh hoạ ngắn (như một bản tin mẫu); tone khác nhau giữa các cảnh usecase.
+  - "ask": câu hỏi cuối video để kéo bình luận. text = câu hỏi ngắn.
+  Các cảnh không phải review repo: focus và tone để rỗng.
 - "outro": cảnh kết. text = lời kêu gọi ngắn.
 
 Cho video sinh động:

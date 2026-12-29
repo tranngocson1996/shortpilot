@@ -981,6 +981,76 @@ pub fn cues(words: &[Word], max_words: usize) -> Vec<Cue> {
     out
 }
 
+/// Đo bề rộng chữ thật (dựng chữ bằng usvg rồi lấy khung bao), có cache
+pub fn measure(text: &str, px: f32, weight: u32) -> f32 {
+    use std::sync::Mutex;
+    static CACHE: OnceLock<Mutex<HashMap<(String, u32, u32), f32>>> = OnceLock::new();
+    let key = (text.to_string(), px as u32, weight);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(w) = cache.lock().unwrap().get(&key) {
+        return *w;
+    }
+    let svg = svg_doc(
+        4000,
+        400,
+        &format!(
+            r##"<text x="0" y="200" font-size="{px}" font-weight="{weight}" fill="#000">{}</text>"##,
+            esc(text)
+        ),
+    );
+    let mut opt = usvg::Options::default();
+    opt.fontdb = fontdb();
+    let w = usvg::Tree::from_str(&svg, &opt)
+        .ok()
+        .and_then(|t| t.root().abs_bounding_box().width().into())
+        .unwrap_or(text.chars().count() as f32 * px * 0.55);
+    cache.lock().unwrap().insert(key, w);
+    w
+}
+
+/// Phụ đề kiểu ô màu: chữ thường, từ đang đọc có nền màu (giống video review repo)
+fn subtitle_box_svg(words: &[String], active: Option<usize>, color: &str) -> String {
+    let px = 58.0;
+    let sp = px * 0.3;
+    let ws: Vec<f32> = words.iter().map(|w| measure(w, px, 800)).collect();
+    let mut rows: Vec<Vec<usize>> = vec![vec![]];
+    let mut cur = 0.0;
+    for (i, w) in ws.iter().enumerate() {
+        if cur + w > 940.0 && !rows.last().unwrap().is_empty() {
+            rows.push(vec![]);
+            cur = 0.0;
+        }
+        rows.last_mut().unwrap().push(i);
+        cur += w + sp;
+    }
+    let lh = px * 1.45;
+    let mut y = SUB_H as f32 / 2.0 - (rows.len() as f32 * lh) / 2.0 + px * 0.9;
+    let mut s = String::new();
+    for row in rows {
+        let total: f32 =
+            row.iter().map(|i| ws[*i]).sum::<f32>() + sp * (row.len().saturating_sub(1)) as f32;
+        let mut x = W as f32 / 2.0 - total / 2.0;
+        for i in row {
+            if Some(i) == active {
+                s += &format!(
+                    r##"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="10" fill="{color}"/>"##,
+                    x - 10.0,
+                    y - px * 0.86,
+                    ws[i] + 20.0,
+                    px * 1.14
+                );
+            }
+            s += &format!(
+                r##"<text x="{x:.1}" y="{y:.1}" font-size="{px}" font-weight="800" fill="#fffffc" stroke="#000000" stroke-opacity="0.55" stroke-width="5" stroke-linejoin="round" paint-order="stroke">{}</text>"##,
+                esc(&words[i])
+            );
+            x += ws[i] + sp;
+        }
+        y += lh;
+    }
+    svg_doc(W, SUB_H, &s)
+}
+
 fn subtitle_svg(words: &[String], active: Option<usize>, highlight: &str) -> String {
     let px = 74.0;
     let upper: Vec<String> = words.iter().map(|w| w.to_uppercase()).collect();
@@ -1031,6 +1101,7 @@ pub fn subtitle_frames(
     max_words: usize,
     highlight: &str,
     dir: &Path,
+    boxed: bool,
 ) -> Result<Vec<(PathBuf, f64)>> {
     let blank = dir.join("sub-blank.png");
     render_png(&svg_doc(W, SUB_H, ""), W, SUB_H, &blank)?;
@@ -1058,7 +1129,16 @@ pub fn subtitle_frames(
             }
             let p = dir.join(format!("sub-{n:04}.png"));
             n += 1;
-            render_png(&subtitle_svg(&c.words, Some(k), highlight), W, SUB_H, &p)?;
+            render_png(
+                &if boxed {
+                    subtitle_box_svg(&c.words, Some(k), "#2f6bff")
+                } else {
+                    subtitle_svg(&c.words, Some(k), highlight)
+                },
+                W,
+                SUB_H,
+                &p,
+            )?;
             out.push((p, d));
             t = until;
         }

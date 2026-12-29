@@ -278,7 +278,7 @@ pub async fn speak(
 }
 
 /// Bọc PCM 16-bit mono thành file WAV
-fn wav_bytes(pcm: &[u8], sr: u32) -> Vec<u8> {
+pub fn wav_bytes(pcm: &[u8], sr: u32) -> Vec<u8> {
     let mut w = Vec::with_capacity(pcm.len() + 44);
     w.extend(b"RIFF");
     w.extend(((36 + pcm.len()) as u32).to_le_bytes());
