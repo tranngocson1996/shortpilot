@@ -66,6 +66,8 @@ enum Cmd {
         #[arg(long, default_value = "")]
         hint: String,
     },
+    /// Thử dựng 3D bằng trình duyệt (kiểm tra WebGL, tốc độ)
+    Toon3dTest,
     /// Kiểm tra AI, giọng đọc, ffmpeg, Pexels
     Check,
 }
@@ -194,6 +196,20 @@ async fn main() -> Result<()> {
                     x.template, x.title, x.angle, x.why, x.source_title
                 );
             }
+        }
+        Cmd::Toon3dTest => {
+            let b = shortpilot::toon::find_browser("")
+                .ok_or_else(|| anyhow::anyhow!("không thấy Chrome/Edge"))?;
+            let work = std::env::temp_dir().join("sp-toon-test");
+            std::fs::create_dir_all(&work)?;
+            let spec = serde_json::json!({"fps": 30, "scenes": [{"idx": 0, "frames": 90}]});
+            let t = std::time::Instant::now();
+            shortpilot::toon::render_frames(&b, &spec, &work).await?;
+            println!(
+                "xong 90 khung trong {:.1}s → {}",
+                t.elapsed().as_secs_f64(),
+                work.display()
+            );
         }
         Cmd::Check => {
             for (name, ok, detail) in eng.check().await {

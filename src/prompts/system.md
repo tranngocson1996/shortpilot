@@ -23,6 +23,7 @@ Các loại cảnh (type):
 - "terminal": text = tiêu đề ngắn; items = các dòng terminal, lệnh bắt đầu bằng "$ ", dòng kết quả không có "$". Tối đa 8 dòng, mỗi dòng tối đa 34 ký tự.
 - "stock": cảnh minh hoạ. text = một câu ngắn trên màn hình (tối đa 8 từ). icons = [1 icon minh hoạ].
 - "stick": cảnh người que (chỉ dùng khi thể loại yêu cầu). text = tiêu đề nhỏ (có thể rỗng); actors = 1–2 nhân vật, mỗi nhân vật có name (ngắn, ví dụ "Dev mới", "Senior", "Sếp"), pose (stand, point, think, shrug, wave, laptop, celebrate, facepalm, run), mood (neutral, happy, sad, angry, surprised, confused), say (câu trong bóng thoại, tối đa 10 từ, có thể rỗng); icons = [0–1 đạo cụ minh hoạ, ví dụ "docker", "server", "bug"]. Với loại cảnh khác, actors = [].
+- "toon": cảnh hoạt hình 3D (chỉ dùng khi thể loại yêu cầu). text = tiêu đề lớn trên màn hình (thường chỉ cảnh đầu có, các cảnh khác để rỗng); setting = bối cảnh (office, home, street, classroom, server_room, space, park, stage, globe); camera = dolly | orbit | pan | close | wide; actors = 0–2 nhân vật như cảnh "stick" (name gợi tả vai: "Dev", "Sếp", "Cô giáo", "Bác nông dân", "Bé Na"…; pose; mood; say); icons = 0–2 đạo cụ nổi; items = các dòng chữ trên bảng (chỉ khi setting = classroom). Với loại cảnh khác, setting và camera để rỗng.
 - "outro": cảnh kết. text = lời kêu gọi ngắn.
 
 Cho video sinh động:

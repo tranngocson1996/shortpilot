@@ -325,23 +325,50 @@ impl Engine {
         let bg = work.join("bg.png");
         scene::render_png(&scene::background_svg(&look), scene::W, scene::H, &bg)?;
         let mut seg_files: Vec<PathBuf> = vec![];
+        let mut toon_scenes: Vec<serde_json::Value> = vec![];
         for (i, scn) in sc.scenes.iter().enumerate() {
             tracing::info!("Dựng cảnh {}/{n} ({})", i + 1, scn.kind);
             let d = durs[i];
-            let sf = scene::overlay_frames(scn, &look, media[i].is_some(), d, &work, i, &icons)?;
-            let list = work.join(format!("ov-{i:02}.txt"));
-            write_image_list(&list, &sf.frames)?;
             let start = cuts[i];
+            // cảnh (trừ cảnh cuối) dài thêm XF giây để chồng lên cảnh sau khi chuyển cảnh
+            let extra = if i + 1 < n { XF } else { 0.0 };
+            let seg = work.join(format!("seg-{i:02}.mp4"));
             if i > 0 {
                 events.push(((start - 0.08).max(0.0), Sfx::Whoosh));
             }
             if scn.kind == "outro" {
                 events.push((start + 0.15, Sfx::Ding));
             }
+            if scn.kind == "toon" {
+                // cảnh 3D: gom lại, dựng một lần bằng trình duyệt
+                if scn.actors.iter().any(|a| !a.say.trim().is_empty()) {
+                    events.push((start + 0.4, Sfx::Pop));
+                }
+                let props: Vec<String> = scn
+                    .icons
+                    .iter()
+                    .filter_map(|nm| icons.get(&crate::icons::norm(nm)).cloned())
+                    .collect();
+                let tag = if i == 0 && !scn.text.is_empty() {
+                    sc.hashtags
+                        .first()
+                        .map(|h| h.trim_start_matches('#').to_string())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                toon_scenes.push(serde_json::json!({
+                    "idx": i, "frames": ((d + extra) * FPS as f64).ceil() as u64, "dur": d + extra, "seed": i * 7 + 3,
+                    "setting": scn.setting, "camera": scn.camera, "text": scn.text, "tag": tag,
+                    "actors": scn.actors, "props": props, "items": scn.items, "bubble_at": 0.4,
+                }));
+                seg_files.push(seg);
+                continue;
+            }
+            let sf = scene::overlay_frames(scn, &look, media[i].is_some(), d, &work, i, &icons)?;
+            let list = work.join(format!("ov-{i:02}.txt"));
+            write_image_list(&list, &sf.frames)?;
             events.extend(sf.events.into_iter().map(|(t, e)| (start + t, e)));
-            let seg = work.join(format!("seg-{i:02}.mp4"));
-            // cảnh (trừ cảnh cuối) dài thêm XF giây để chồng lên cảnh sau khi chuyển cảnh
-            let extra = if i + 1 < n { XF } else { 0.0 };
             ff.run(&segment_args(
                 &bg,
                 media[i].as_ref(),
@@ -352,6 +379,17 @@ impl Engine {
             ))
             .await?;
             seg_files.push(seg);
+        }
+        if !toon_scenes.is_empty() {
+            let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
+                "Cảnh hoạt hình 3D cần trình duyệt Chrome hoặc Edge (Windows có sẵn Edge). Cài Chrome/Edge hoặc chọn đường dẫn trong Cài đặt",
+            )?;
+            let spec = serde_json::json!({"fps": FPS, "accent": look.accent, "handle": look.handle, "scenes": toon_scenes});
+            crate::toon::render_frames(&browser, &spec, &work).await?;
+            for ts in &toon_scenes {
+                let i = ts["idx"].as_u64().unwrap_or(0) as usize;
+                crate::toon::encode_scene(&ff, &work, i, &seg_files[i]).await?;
+            }
         }
         // ghép các cảnh bằng hiệu ứng chuyển cảnh
         tracing::info!("Ghép chuyển cảnh");

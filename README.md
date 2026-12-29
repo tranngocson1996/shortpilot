@@ -81,3 +81,8 @@ shortpilot check                             # kiểm tra AI, giọng đọc, ff
 2. Affiliate: ảnh/video sản phẩm, link tiếp thị, nhãn quảng cáo; thư viện template.
 3. Ảnh/video AI (ComfyUI, Veo/Kling), drama nhiều cảnh giữ khuôn mặt nhân vật.
 4. Đăng tự động (YouTube Data API, TikTok Content Posting API, Facebook Reels), lên lịch, kéo số liệu về.
+
+## Giấy phép bên thứ ba
+
+- three.js (MIT) — `src/toon/three.*.min.js`
+- Simple Icons (CC0), Lucide (ISC) — tải khi dùng

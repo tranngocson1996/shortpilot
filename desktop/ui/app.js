@@ -14,7 +14,9 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", outro: "Kết (kêu gọi)" };
+const SETTINGS = { office: "Văn phòng", home: "Trong nhà", street: "Đường phố", classroom: "Lớp học (bảng đen)", server_room: "Phòng server", space: "Vũ trụ", park: "Công viên", stage: "Sân khấu", globe: "Địa cầu" };
+const CAMERAS = { "": "Tự động", dolly: "Đẩy vào", orbit: "Xoay quanh", pan: "Lia ngang", close: "Cận cảnh", wide: "Toàn cảnh" };
 const POSES = { stand: "Đứng", point: "Chỉ tay", think: "Suy nghĩ", shrug: "Nhún vai", wave: "Vẫy tay", laptop: "Gõ laptop", celebrate: "Ăn mừng", facepalm: "Ôm mặt", run: "Chạy" };
 const MOODS = { neutral: "Bình thường", happy: "Vui", sad: "Buồn", angry: "Giận", surprised: "Ngạc nhiên", confused: "Bối rối" };
 const opt = (map, sel) => Object.entries(map).map(([k, l]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${l}</option>`).join("");
@@ -149,6 +151,10 @@ function sceneHtml(sc, i, n) {
   const k = sc.type;
   const opts = KINDS.map((x) => `<option value="${x}" ${x === k ? "selected" : ""}>${KIND_LABEL[x] || x}</option>`).join("");
   let extra = "";
+  const toonExtra =
+    k === "toon"
+      ? `<div class="two" style="grid-template-columns:1fr 1fr"><div><label>Bối cảnh 3D</label><select data-k="setting">${opt(SETTINGS, sc.setting || "park")}</select></div><div><label>Camera</label><select data-k="camera">${opt(CAMERAS, sc.camera || "")}</select></div></div>`
+      : "";
   const itemLabel = {
     bullets: "Các ý (mỗi dòng 1 ý)",
     terminal: 'Các dòng terminal (lệnh bắt đầu bằng "$ ")',
@@ -168,8 +174,10 @@ function sceneHtml(sc, i, n) {
     <label>Lời đọc</label><textarea class="prose" rows="2" data-k="narration">${esc(sc.narration)}</textarea>
     <label>Chữ trên màn hình</label><input type="text" data-k="text" value="${esc(sc.text)}">
     ${extra}
-    ${k === "stick" ? actorsHtml(sc) : ""}
-    ${["code", "terminal", "outro"].includes(k) ? "" : `<label>${k === "stick" ? "Đạo cụ (1 icon: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
+    ${toonExtra}
+    ${k === "stick" || k === "toon" ? actorsHtml(sc) : ""}
+    ${k === "toon" ? `<label>Chữ trên bảng (chỉ dùng ở bối cảnh Lớp học, mỗi dòng 1 ý)</label><textarea rows="2" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>` : ""}
+    ${["code", "terminal", "outro"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
     ${k === "hook" || k === "stock" ? `<label>Từ khoá video nền (tiếng Anh, Pexels)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="programmer laptop night">` : ""}
   </div>`;
 }
@@ -212,7 +220,7 @@ function readScript() {
   s.hashtags = $("#ed-tags").value.split(/\s+/).filter(Boolean);
   $$("#scenes .scene").forEach((el) => {
     const sc = s.scenes[+el.dataset.i];
-    if (sc.type === "stick" || $('[data-k="type"]', el).value === "stick") {
+    if (["stick", "toon"].includes(sc.type) || ["stick", "toon"].includes($('[data-k="type"]', el).value)) {
       sc.actors = $$(".actor", el)
         .map((r) => ({ name: $('[data-a="name"]', r).value.trim(), pose: $('[data-a="pose"]', r).value, mood: $('[data-a="mood"]', r).value, say: $('[data-a="say"]', r).value.trim() }))
         .filter((a, j) => j === 0 || a.name || a.say);
@@ -277,7 +285,7 @@ function bindEditor() {
   $("#add-scene").onclick = async () => {
     const s = readScript();
     const at = s.scenes.length && s.scenes[s.scenes.length - 1].type === "outro" ? s.scenes.length - 1 : s.scenes.length;
-    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [], actors: [] });
+    s.scenes.splice(at, 0, { type: "bullets", narration: "", text: "", items: [], code: "", lang: "", keywords: "", icons: [], actors: [], setting: "", camera: "" });
     cur.project.script = s;
     renderEditor();
   };
@@ -536,6 +544,7 @@ async function renderSettings() {
       ${field("GitHub Trending", "sources.github_trending", "checkbox")}
     </div>
     <h2>Công cụ</h2><div class="card">
+      ${field("Trình duyệt (hoạt hình 3D)", "tools.browser", "text", { placeholder: "Tự tìm Chrome / Edge", help: "Dạng Hoạt hình 3D dựng bằng Chrome hoặc Edge chạy ẩn (Windows có sẵn Edge)." })}
       ${field("ffmpeg", "tools.ffmpeg", "text", { placeholder: FFMPEG ? "Tự tìm: " + FFMPEG : "Chưa tìm thấy", help: FFMPEG ? "Đang dùng: " + esc(FFMPEG) : "Cài ffmpeg: macOS <code>brew install ffmpeg</code> · Windows <code>winget install Gyan.FFmpeg</code>" })}
       <div class="field"><label>Thư mục dữ liệu</label><div class="row"><span class="small muted ellipsis">${esc(DATA_DIR)}</span><button class="btn" id="open-data">Mở</button></div></div>
     </div>

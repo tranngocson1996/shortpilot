@@ -16,6 +16,7 @@ pub mod sfx;
 pub mod sources;
 pub mod stick;
 pub mod stock;
+pub mod toon;
 pub mod tts;
 
 use anyhow::Result;

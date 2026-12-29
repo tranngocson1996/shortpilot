@@ -209,6 +209,8 @@ impl Default for Sources {
 pub struct Tools {
     /// Đường dẫn ffmpeg; trống = tự tìm
     pub ffmpeg: String,
+    /// Trình duyệt Chrome/Edge để dựng hoạt hình 3D; trống = tự tìm
+    pub browser: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]

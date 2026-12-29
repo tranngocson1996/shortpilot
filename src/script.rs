@@ -39,10 +39,29 @@ pub struct Scene {
     /// Icon minh hoạ: logo công nghệ ("docker", "python") hoặc biểu tượng chung ("server", "database")
     #[serde(default)]
     pub icons: Vec<String>,
-    /// Nhân vật người que (cảnh "stick"), tối đa 2
+    /// Nhân vật người que (cảnh "stick") / hoạt hình 3D (cảnh "toon"), tối đa 2
     #[serde(default)]
     pub actors: Vec<Actor>,
+    /// Bối cảnh 3D (cảnh "toon"): office | home | street | classroom | server_room | space | park | stage | globe
+    #[serde(default)]
+    pub setting: String,
+    /// Kiểu camera 3D: dolly | orbit | pan | close | wide
+    #[serde(default)]
+    pub camera: String,
 }
+
+pub const SETTINGS: [&str; 9] = [
+    "office",
+    "home",
+    "street",
+    "classroom",
+    "server_room",
+    "space",
+    "park",
+    "stage",
+    "globe",
+];
+pub const CAMERAS: [&str; 5] = ["dolly", "orbit", "pan", "close", "wide"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Actor {
@@ -59,8 +78,8 @@ pub struct Actor {
     pub say: String,
 }
 
-pub const SCENE_KINDS: [&str; 9] = [
-    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "stick", "outro",
+pub const SCENE_KINDS: [&str; 10] = [
+    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "stick", "toon", "outro",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,6 +154,16 @@ pub fn templates() -> Vec<Template> {
             guide: include_str!("prompts/stick_story.md"),
         },
         Template {
+            id: "toon3d",
+            group: "Hoạt hình 3D",
+            name: "Hoạt hình 3D kể chuyện",
+            description: "Nhân vật chibi 3D, bối cảnh 3D, camera chuyển động — kể chuyện lịch sử, khoa học, công nghệ, tin hot",
+            ready: true,
+            voice: MALE,
+            theme: "dark",
+            guide: include_str!("prompts/toon3d.md"),
+        },
+        Template {
             id: "aff_review",
             group: "Bán hàng",
             name: "Review sản phẩm affiliate",
@@ -207,7 +236,7 @@ fn schema() -> Value {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons", "actors"],
+                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons", "actors", "setting", "camera"],
                     "properties": {
                         "type": {"type": "string", "enum": SCENE_KINDS},
                         "narration": s,
@@ -217,6 +246,8 @@ fn schema() -> Value {
                         "lang": s,
                         "keywords": s,
                         "icons": {"type": "array", "items": s},
+                        "setting": s,
+                        "camera": s,
                         "actors": {
                             "type": "array",
                             "items": {
@@ -333,6 +364,14 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             .filter(|i| !i.is_empty())
             .collect();
         sc.actors.truncate(2);
+        sc.setting = sc.setting.trim().to_lowercase().replace(' ', "_");
+        if sc.kind == "toon" && !SETTINGS.contains(&sc.setting.as_str()) {
+            sc.setting = "park".into();
+        }
+        sc.camera = sc.camera.trim().to_lowercase();
+        if !CAMERAS.contains(&sc.camera.as_str()) {
+            sc.camera = String::new();
+        }
         for a in &mut sc.actors {
             a.pose = a.pose.trim().to_lowercase();
             a.mood = a.mood.trim().to_lowercase();
@@ -347,10 +386,13 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
         sc.items.retain(|i| !i.trim().is_empty());
     }
     if let Some(first) = s.scenes.first_mut() {
-        if !matches!(first.kind.as_str(), "hook" | "code" | "terminal" | "stick") {
+        if !matches!(
+            first.kind.as_str(),
+            "hook" | "code" | "terminal" | "stick" | "toon"
+        ) {
             first.kind = "hook".into();
         }
-        if first.text.trim().is_empty() && first.kind != "stick" {
+        if first.text.trim().is_empty() && first.kind != "stick" && first.kind != "toon" {
             first.text = s.title.clone();
         }
     }
@@ -436,7 +478,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            9
+            10
         );
     }
 }
