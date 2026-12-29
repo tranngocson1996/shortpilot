@@ -36,7 +36,11 @@ pub fn projects_dir(data_dir: &Path) -> PathBuf {
 impl Project {
     pub fn new(topic: &str, template: &str, seconds: u32) -> Self {
         let now = chrono::Local::now();
-        let id = format!("{}-{}", now.format("%Y%m%d-%H%M%S"), &uuid::Uuid::new_v4().simple().to_string()[..4]);
+        let id = format!(
+            "{}-{}",
+            now.format("%Y%m%d-%H%M%S"),
+            &uuid::Uuid::new_v4().simple().to_string()[..4]
+        );
         Self {
             id,
             created: now.to_rfc3339(),
@@ -49,6 +53,14 @@ impl Project {
         }
     }
 
+    /// Thư mục dữ liệu bị chuyển chỗ → trỏ lại đường dẫn video theo vị trí hiện tại
+    fn fix_paths(&mut self, data_dir: &Path) {
+        let v = self.dir(data_dir).join("video.mp4");
+        if v.exists() {
+            self.video = Some(v.to_string_lossy().to_string());
+        }
+    }
+
     pub fn dir(&self, data_dir: &Path) -> PathBuf {
         projects_dir(data_dir).join(&self.id)
     }
@@ -57,16 +69,24 @@ impl Project {
         self.updated = chrono::Local::now().to_rfc3339();
         let dir = self.dir(data_dir);
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("project.json"), serde_json::to_string_pretty(self)?)?;
+        std::fs::write(
+            dir.join("project.json"),
+            serde_json::to_string_pretty(self)?,
+        )?;
         Ok(())
     }
 
     pub fn load(data_dir: &Path, id: &str) -> Result<Self> {
         // chặn id kiểu "../" đi ra ngoài thư mục dự án
-        anyhow::ensure!(!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "id dự án không hợp lệ");
+        anyhow::ensure!(
+            !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+            "id dự án không hợp lệ"
+        );
         let p = projects_dir(data_dir).join(id).join("project.json");
         let raw = std::fs::read_to_string(&p).with_context(|| format!("Không có dự án {id}"))?;
-        Ok(serde_json::from_str(&raw)?)
+        let mut pr: Project = serde_json::from_str(&raw)?;
+        pr.fix_paths(data_dir);
+        Ok(pr)
     }
 
     /// Mọi dự án, mới nhất trước
@@ -76,7 +96,11 @@ impl Project {
             .flatten()
             .flatten()
             .filter_map(|e| std::fs::read_to_string(e.path().join("project.json")).ok())
-            .filter_map(|s| serde_json::from_str(&s).ok())
+            .filter_map(|s| serde_json::from_str::<Project>(&s).ok())
+            .map(|mut p| {
+                p.fix_paths(data_dir);
+                p
+            })
             .collect();
         out.sort_by(|a, b| b.id.cmp(&a.id));
         out

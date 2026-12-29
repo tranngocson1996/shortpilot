@@ -78,7 +78,11 @@ pub struct Models {
 
 impl Default for Models {
     fn default() -> Self {
-        Self { writer: "claude-opus-5-5".into(), effort: "medium".into(), use_claude: true }
+        Self {
+            writer: "claude-opus-5-5".into(),
+            effort: "medium".into(),
+            use_claude: true,
+        }
     }
 }
 
@@ -96,7 +100,12 @@ pub struct VoiceCfg {
 
 impl Default for VoiceCfg {
     fn default() -> Self {
-        Self { provider: "edge".into(), voice: "vi-VN-HoaiMyNeural".into(), rate: "+10%".into(), pitch: "+0Hz".into() }
+        Self {
+            provider: "edge".into(),
+            voice: "vi-VN-HoaiMyNeural".into(),
+            rate: "+10%".into(),
+            pitch: "+0Hz".into(),
+        }
     }
 }
 
@@ -149,7 +158,10 @@ pub struct StockCfg {
 
 impl Default for StockCfg {
     fn default() -> Self {
-        Self { enabled: true, prefer_video: true }
+        Self {
+            enabled: true,
+            prefer_video: true,
+        }
     }
 }
 
@@ -176,7 +188,8 @@ fn d_true() -> bool {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let raw = std::fs::read_to_string(path).with_context(|| format!("Không đọc được file cấu hình {}", path.display()))?;
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("Không đọc được file cấu hình {}", path.display()))?;
         let mut cfg: Config = toml::from_str(&raw).context("config.toml sai định dạng")?;
         let env = |k: &str, v: &mut String| {
             if let Ok(x) = std::env::var(k) {
@@ -205,7 +218,10 @@ impl Config {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = format!("# Tạo bởi ShortPilot — sửa trong app\n{}", toml::to_string_pretty(self)?);
+        let text = format!(
+            "# Tạo bởi ShortPilot — sửa trong app\n{}",
+            toml::to_string_pretty(self)?
+        );
         std::fs::write(path, text)?;
         #[cfg(unix)]
         {

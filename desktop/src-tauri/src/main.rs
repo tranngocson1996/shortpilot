@@ -1,0 +1,374 @@
+// ShortPilot desktop (Tauri) — chạy trên macOS và Windows.
+// Giao diện HTML trong ../ui gọi các lệnh dưới đây; lõi là thư viện `shortpilot` (dùng chung với CLI).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde_json::{json, Value};
+use shortpilot::config::Config;
+use shortpilot::project::Project;
+use shortpilot::script::{self, Script};
+use shortpilot::{ffmpeg, tts, Engine};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::State;
+
+// ---------------- Nhật ký (tracing → bộ nhớ, giao diện đọc dần) ----------------
+
+#[derive(Default)]
+struct LogState {
+    lines: VecDeque<String>,
+    total: u64,
+}
+
+#[derive(Clone, Default)]
+struct LogSink(Arc<Mutex<LogState>>);
+
+impl LogSink {
+    fn push(&self, line: &str) {
+        let mut st = self.0.lock().unwrap();
+        st.lines.push_back(line.trim_end().to_string());
+        st.total += 1;
+        while st.lines.len() > 3000 {
+            st.lines.pop_front();
+        }
+    }
+    fn note(&self, msg: &str) {
+        self.push(&format!(
+            "[{}] {msg}",
+            chrono::Local::now().format("%H:%M:%S")
+        ));
+    }
+    fn last(&self) -> String {
+        self.0
+            .lock()
+            .unwrap()
+            .lines
+            .back()
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+impl std::io::Write for LogSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for line in String::from_utf8_lossy(buf).lines() {
+            if !line.trim().is_empty() {
+                self.push(line);
+            }
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogSink {
+    type Writer = LogSink;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+// ---------------- Trạng thái app ----------------
+
+struct St {
+    data_dir: PathBuf,
+    logs: LogSink,
+    busy: Mutex<Option<(String, tauri::async_runtime::JoinHandle<()>)>>,
+}
+
+impl St {
+    fn cfg_path(&self) -> PathBuf {
+        self.data_dir.join("config.toml")
+    }
+    fn engine(&self) -> Result<Engine, String> {
+        Engine::open(&self.data_dir).map_err(err)
+    }
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    format!("{e:#}")
+}
+
+/// Chạy 1 tác vụ dài (mỗi lúc 1 tác vụ, huỷ được), trả kết quả JSON
+async fn job<F>(st: &St, label: &str, fut: F) -> Result<Value, String>
+where
+    F: std::future::Future<Output = Result<Value, String>> + Send + 'static,
+{
+    if st
+        .busy
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(_, h)| !h.inner().is_finished())
+    {
+        return Err("Đang chạy một tác vụ khác, chờ xong đã.".into());
+    }
+    st.logs.note(&format!("Bắt đầu: {label}"));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = tauri::async_runtime::spawn(async move {
+        let _ = tx.send(fut.await);
+    });
+    *st.busy.lock().unwrap() = Some((label.to_string(), handle));
+    let res = rx.await.unwrap_or_else(|_| Err("Đã huỷ".into()));
+    *st.busy.lock().unwrap() = None;
+    match &res {
+        Ok(_) => st.logs.note(&format!("Xong: {label}")),
+        Err(e) => st.logs.note(&format!("Lỗi {label}: {e}")),
+    }
+    res
+}
+
+// ---------------- Lệnh cho giao diện ----------------
+
+#[tauri::command]
+fn get_settings(st: State<St>) -> Result<Value, String> {
+    let cfg = Config::load_or_default(&st.cfg_path()).map_err(err)?;
+    let ff = ffmpeg::locate(&cfg.tools.ffmpeg, &st.data_dir);
+    Ok(json!({
+        "config": cfg,
+        "data_dir": st.data_dir,
+        "templates": script::templates(),
+        "ffmpeg": ff,
+        "scene_kinds": script::SCENE_KINDS,
+        // SHORTPILOT_SCREEN=projects|settings|log|project:<id>: mở thẳng màn hình đó (tiện kiểm thử)
+        "start": std::env::var("SHORTPILOT_SCREEN").ok(),
+    }))
+}
+
+#[tauri::command]
+fn save_settings(st: State<St>, config: Value) -> Result<(), String> {
+    let cfg: Config = serde_json::from_value(config).map_err(err)?;
+    cfg.save(&st.cfg_path()).map_err(err)
+}
+
+#[tauri::command]
+fn status(st: State<St>) -> Value {
+    let busy = st
+        .busy
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(_, h)| !h.inner().is_finished())
+        .map(|(l, _)| l.clone());
+    json!({"busy": busy, "last": st.logs.last()})
+}
+
+#[tauri::command]
+fn logs(st: State<St>, since: u64) -> Value {
+    let s = st.logs.0.lock().unwrap();
+    let first = s.total - s.lines.len() as u64;
+    let skip = since.saturating_sub(first) as usize;
+    let lines: Vec<&String> = s.lines.iter().skip(skip).collect();
+    json!({"lines": lines, "next": s.total})
+}
+
+#[tauri::command]
+fn clear_logs(st: State<St>) {
+    let mut s = st.logs.0.lock().unwrap();
+    s.lines.clear();
+}
+
+#[tauri::command]
+fn cancel(st: State<St>) {
+    if let Some((label, h)) = st.busy.lock().unwrap().take() {
+        h.abort();
+        st.logs.note(&format!("Đã huỷ: {label}"));
+    }
+}
+
+#[tauri::command]
+fn list_projects(st: State<St>) -> Vec<Project> {
+    Project::list(&st.data_dir)
+}
+
+#[tauri::command]
+fn get_project(st: State<St>, id: String) -> Result<Value, String> {
+    let p = Project::load(&st.data_dir, &id).map_err(err)?;
+    let dir = p.dir(&st.data_dir);
+    let cover = dir.join("cover.jpg");
+    Ok(json!({"project": p, "dir": dir, "cover": cover.exists().then_some(cover)}))
+}
+
+#[tauri::command]
+fn save_script(
+    st: State<St>,
+    id: String,
+    script: Script,
+    seconds: Option<u32>,
+) -> Result<Project, String> {
+    let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
+    if p.status == "rendering" {
+        return Err("Video đang dựng, chờ xong rồi sửa".into());
+    }
+    let cfg = Config::load_or_default(&st.cfg_path()).map_err(err)?;
+    p.script = Some(script::normalize(script, &cfg));
+    if let Some(s) = seconds {
+        p.seconds = s;
+    }
+    if p.status != "done" {
+        p.status = "ready".into();
+    }
+    p.save(&st.data_dir).map_err(err)?;
+    Ok(p)
+}
+
+#[tauri::command]
+fn delete_project(st: State<St>, id: String) -> Result<(), String> {
+    Project::delete(&st.data_dir, &id).map_err(err)
+}
+
+#[tauri::command]
+async fn new_project(
+    st: State<'_, St>,
+    topic: String,
+    template: String,
+    seconds: u32,
+) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Viết kịch bản", async move {
+        eng.new_project(&topic, &template, seconds)
+            .await
+            .map(|p| json!(p))
+            .map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rewrite(st: State<'_, St>, id: String, note: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Viết lại kịch bản", async move {
+        eng.rewrite(&id, &note).await.map(|p| json!(p)).map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn render(st: State<'_, St>, id: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Dựng video", async move {
+        eng.render(&id).await.map(|p| json!(p)).map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn check(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Kiểm tra kết nối", async move {
+        let r = eng.check().await;
+        Ok(json!(r
+            .into_iter()
+            .map(|(n, ok, d)| json!({"name": n, "ok": ok, "detail": d}))
+            .collect::<Vec<_>>()))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    tts::voices(&eng.http, &locale)
+        .await
+        .map(|v| json!(v))
+        .map_err(err)
+}
+
+/// Đọc thử 1 câu bằng giọng đang chọn, trả đường dẫn mp3
+#[tauri::command]
+async fn preview_voice(
+    st: State<'_, St>,
+    text: String,
+    voice: String,
+    rate: String,
+) -> Result<String, String> {
+    let sp = tts::speak(&text, &voice, &rate, "+0Hz")
+        .await
+        .map_err(err)?;
+    let p = st.data_dir.join(format!(
+        "preview-{}.mp3",
+        chrono::Local::now().timestamp_millis()
+    ));
+    // xoá bản nghe thử cũ
+    for e in std::fs::read_dir(&st.data_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if e.file_name().to_string_lossy().starts_with("preview-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    std::fs::write(&p, sp.mp3).map_err(err)?;
+    Ok(p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn list_models(
+    st: State<'_, St>,
+    base_url: String,
+    api_key: String,
+) -> Result<Vec<String>, String> {
+    let eng = st.engine()?;
+    let p = shortpilot::config::LlmProvider {
+        name: "test".into(),
+        base_url,
+        api_key,
+        model: "auto".into(),
+        enabled: true,
+    };
+    eng.llm().list_models(&p).await.map_err(err)
+}
+
+fn main() {
+    let data_dir = shortpilot::default_data_dir();
+    let _ = std::fs::create_dir_all(&data_dir);
+    let sink = LogSink::default();
+    {
+        use tracing_subscriber::prelude::*;
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| "info,shortpilot=info".into());
+        let ui = tracing_subscriber::fmt::layer()
+            .with_writer(sink.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .without_time();
+        let stdout = tracing_subscriber::fmt::layer().with_target(false);
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(ui)
+            .with(stdout)
+            .init();
+    }
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(St {
+            data_dir,
+            logs: sink,
+            busy: Mutex::new(None),
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            status,
+            logs,
+            clear_logs,
+            cancel,
+            list_projects,
+            get_project,
+            save_script,
+            delete_project,
+            new_project,
+            rewrite,
+            render,
+            check,
+            voices,
+            preview_voice,
+            list_models
+        ])
+        .run(tauri::generate_context!())
+        .expect("không mở được ShortPilot");
+}

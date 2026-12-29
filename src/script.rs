@@ -54,12 +54,54 @@ pub struct Template {
 
 pub fn templates() -> Vec<Template> {
     vec![
-        Template { id: "it_explain", group: "IT", name: "Giải thích khái niệm", description: "API, Docker, cache… giải thích bằng ví dụ đời thường", ready: true, guide: include_str!("prompts/it_explain.md") },
-        Template { id: "it_tips", group: "IT", name: "Mẹo / lệnh hay", description: "Lệnh terminal, phím tắt, mẹo code dùng được ngay", ready: true, guide: include_str!("prompts/it_tips.md") },
-        Template { id: "it_mistake", group: "IT", name: "Lỗi hay gặp", description: "Code sai → vì sao sai → code đúng", ready: true, guide: include_str!("prompts/it_mistake.md") },
-        Template { id: "it_news", group: "IT", name: "Tin công nghệ nhanh", description: "Tóm tắt tin công nghệ từ nội dung bạn dán vào", ready: true, guide: include_str!("prompts/it_news.md") },
-        Template { id: "aff_review", group: "Bán hàng", name: "Review sản phẩm affiliate", description: "Sắp có (giai đoạn 2)", ready: false, guide: "" },
-        Template { id: "drama_story", group: "Drama", name: "Phim ngắn / drama", description: "Sắp có (giai đoạn 3)", ready: false, guide: "" },
+        Template {
+            id: "it_explain",
+            group: "IT",
+            name: "Giải thích khái niệm",
+            description: "API, Docker, cache… giải thích bằng ví dụ đời thường",
+            ready: true,
+            guide: include_str!("prompts/it_explain.md"),
+        },
+        Template {
+            id: "it_tips",
+            group: "IT",
+            name: "Mẹo / lệnh hay",
+            description: "Lệnh terminal, phím tắt, mẹo code dùng được ngay",
+            ready: true,
+            guide: include_str!("prompts/it_tips.md"),
+        },
+        Template {
+            id: "it_mistake",
+            group: "IT",
+            name: "Lỗi hay gặp",
+            description: "Code sai → vì sao sai → code đúng",
+            ready: true,
+            guide: include_str!("prompts/it_mistake.md"),
+        },
+        Template {
+            id: "it_news",
+            group: "IT",
+            name: "Tin công nghệ nhanh",
+            description: "Tóm tắt tin công nghệ từ nội dung bạn dán vào",
+            ready: true,
+            guide: include_str!("prompts/it_news.md"),
+        },
+        Template {
+            id: "aff_review",
+            group: "Bán hàng",
+            name: "Review sản phẩm affiliate",
+            description: "Sắp có (giai đoạn 2)",
+            ready: false,
+            guide: "",
+        },
+        Template {
+            id: "drama_story",
+            group: "Drama",
+            name: "Phim ngắn / drama",
+            description: "Sắp có (giai đoạn 3)",
+            ready: false,
+            guide: "",
+        },
     ]
 }
 
@@ -119,10 +161,20 @@ fn system_prompt(cfg: &Config, t: &Template, seconds: u32) -> String {
 }
 
 /// Gọi AI viết kịch bản. Trả về (kịch bản, tên nhà cung cấp AI)
-pub async fn write(llm: &Llm, cfg: &Config, template_id: &str, topic: &str, seconds: u32, previous: Option<(&Script, &str)>) -> Result<(Script, String)> {
+pub async fn write(
+    llm: &Llm,
+    cfg: &Config,
+    template_id: &str,
+    topic: &str,
+    seconds: u32,
+    previous: Option<(&Script, &str)>,
+) -> Result<(Script, String)> {
     let t = template(template_id)?;
     let system = system_prompt(cfg, &t, seconds);
-    let mut user = format!("Chủ đề: {}\n\nViết kịch bản theo đúng schema JSON.", topic.trim());
+    let mut user = format!(
+        "Chủ đề: {}\n\nViết kịch bản theo đúng schema JSON.",
+        topic.trim()
+    );
     if let Some((old, note)) = previous {
         user += &format!(
             "\n\nĐây là bản trước:\n{}\n\nViết lại theo góp ý sau (giữ những gì không bị góp ý): {}",
@@ -131,9 +183,17 @@ pub async fn write(llm: &Llm, cfg: &Config, template_id: &str, topic: &str, seco
         );
     }
     let (v, provider) = llm
-        .ask_json(Ask { model: &cfg.models.writer, system: &system, user, effort: &cfg.models.effort, schema: Some(schema()), tools: None })
+        .ask_json(Ask {
+            model: &cfg.models.writer,
+            system: &system,
+            user,
+            effort: &cfg.models.effort,
+            schema: Some(schema()),
+            tools: None,
+        })
         .await?;
-    let script: Script = serde_json::from_value(v).map_err(|e| anyhow::anyhow!("Kịch bản sai định dạng từ {provider}: {e}"))?;
+    let script: Script = serde_json::from_value(v)
+        .map_err(|e| anyhow::anyhow!("Kịch bản sai định dạng từ {provider}: {e}"))?;
     Ok((normalize(script, cfg), provider))
 }
 
@@ -143,7 +203,13 @@ pub fn normalize(mut s: Script, cfg: &Config) -> Script {
     for sc in &mut s.scenes {
         sc.kind = sc.kind.trim().to_lowercase();
         if !SCENE_KINDS.contains(&sc.kind.as_str()) {
-            sc.kind = if !sc.code.trim().is_empty() { "code".into() } else if !sc.items.is_empty() { "bullets".into() } else { "stock".into() };
+            sc.kind = if !sc.code.trim().is_empty() {
+                "code".into()
+            } else if !sc.items.is_empty() {
+                "bullets".into()
+            } else {
+                "stock".into()
+            };
         }
         if sc.kind == "code" && sc.code.trim().is_empty() {
             sc.kind = "stock".into();
@@ -163,14 +229,25 @@ pub fn normalize(mut s: Script, cfg: &Config) -> Script {
         }
     }
     if s.scenes.last().is_some_and(|l| l.kind != "outro") {
-        s.scenes.push(Scene { kind: "outro".into(), narration: cfg.channel.cta.clone(), text: cfg.channel.cta.clone(), ..Default::default() });
+        s.scenes.push(Scene {
+            kind: "outro".into(),
+            narration: cfg.channel.cta.clone(),
+            text: cfg.channel.cta.clone(),
+            ..Default::default()
+        });
     }
     s.hashtags = s
         .hashtags
         .iter()
         .map(|h| h.trim().replace(' ', ""))
         .filter(|h| !h.is_empty() && h != "#")
-        .map(|h| if h.starts_with('#') { h } else { format!("#{h}") })
+        .map(|h| {
+            if h.starts_with('#') {
+                h
+            } else {
+                format!("#{h}")
+            }
+        })
         .collect();
     s
 }
@@ -178,10 +255,15 @@ pub fn normalize(mut s: Script, cfg: &Config) -> Script {
 impl Script {
     /// Nội dung đăng bài: caption + hashtag
     pub fn post_text(&self) -> String {
-        format!("{}\n\n{}", self.caption.trim(), self.hashtags.join(" ")).trim().to_string()
+        format!("{}\n\n{}", self.caption.trim(), self.hashtags.join(" "))
+            .trim()
+            .to_string()
     }
     pub fn word_count(&self) -> usize {
-        self.scenes.iter().map(|s| s.narration.split_whitespace().count()).sum()
+        self.scenes
+            .iter()
+            .map(|s| s.narration.split_whitespace().count())
+            .sum()
     }
 }
 
@@ -195,9 +277,21 @@ mod tests {
             title: "Docker là gì".into(),
             hashtags: vec!["docker".into(), "#IT".into(), " ".into()],
             scenes: vec![
-                Scene { kind: "intro".into(), narration: "Bạn đã bao giờ…".into(), ..Default::default() },
-                Scene { kind: "code".into(), narration: "Đây là".into(), ..Default::default() },
-                Scene { kind: "bullets".into(), narration: "".into(), ..Default::default() },
+                Scene {
+                    kind: "intro".into(),
+                    narration: "Bạn đã bao giờ…".into(),
+                    ..Default::default()
+                },
+                Scene {
+                    kind: "code".into(),
+                    narration: "Đây là".into(),
+                    ..Default::default()
+                },
+                Scene {
+                    kind: "bullets".into(),
+                    narration: "".into(),
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -211,6 +305,12 @@ mod tests {
 
     #[test]
     fn schema_lists_all_kinds() {
-        assert_eq!(schema()["properties"]["scenes"]["items"]["properties"]["type"]["enum"].as_array().unwrap().len(), 6);
+        assert_eq!(
+            schema()["properties"]["scenes"]["items"]["properties"]["type"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
     }
 }

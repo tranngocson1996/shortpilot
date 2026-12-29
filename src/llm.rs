@@ -46,7 +46,11 @@ enum Fail {
 fn shrink_ratio(msg: &str) -> f32 {
     let num_after = |key: &str| -> Option<f32> {
         let i = msg.find(key)? + key.len();
-        let digits: String = msg[i..].chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = msg[i..]
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         digits.parse().ok()
     };
     match (num_after("Limit"), num_after("Requested")) {
@@ -76,7 +80,10 @@ fn is_lmstudio(base_url: &str) -> bool {
 
 /// Chạy model trên máy (không giới hạn lượt, nhưng chậm hơn) → cho thời gian chờ dài hơn
 fn is_local(base_url: &str) -> bool {
-    is_ollama(base_url) || is_lmstudio(base_url) || base_url.contains("localhost") || base_url.contains("127.0.0.1")
+    is_ollama(base_url)
+        || is_lmstudio(base_url)
+        || base_url.contains("localhost")
+        || base_url.contains("127.0.0.1")
 }
 
 /// Đường dẫn CLI `lms` của LM Studio (có sau khi mở LM Studio lần đầu)
@@ -87,7 +94,8 @@ fn lms_cli() -> Option<std::path::PathBuf> {
 }
 
 async fn run_lms(args: &[&str], secs: u64) -> Result<String> {
-    let cli = lms_cli().ok_or_else(|| anyhow!("không thấy lệnh lms (mở LM Studio một lần để cài)"))?;
+    let cli =
+        lms_cli().ok_or_else(|| anyhow!("không thấy lệnh lms (mở LM Studio một lần để cài)"))?;
     let mut cmd = tokio::process::Command::new(cli);
     cmd.args(args);
     #[cfg(windows)]
@@ -95,7 +103,11 @@ async fn run_lms(args: &[&str], secs: u64) -> Result<String> {
     let out = tokio::time::timeout(Duration::from_secs(secs), cmd.output())
         .await
         .map_err(|_| anyhow!("lms {} quá lâu", args.join(" ")))??;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     if !out.status.success() {
         bail!("lms {}: {}", args.join(" "), text.trim());
     }
@@ -103,7 +115,10 @@ async fn run_lms(args: &[&str], secs: u64) -> Result<String> {
 }
 
 fn ollama_root(base_url: &str) -> String {
-    base_url.trim_end_matches('/').trim_end_matches("/v1").to_string()
+    base_url
+        .trim_end_matches('/')
+        .trim_end_matches("/v1")
+        .to_string()
 }
 
 fn gemini_version(id: &str) -> Option<Vec<u32>> {
@@ -177,18 +192,47 @@ fn repair_json(s: &str) -> String {
 fn schema_ok(v: &Value, schema: &Value) -> bool {
     schema["required"]
         .as_array()
-        .map(|req| req.iter().filter_map(|k| k.as_str()).all(|k| !v[k].is_null()))
+        .map(|req| {
+            req.iter()
+                .filter_map(|k| k.as_str())
+                .all(|k| !v[k].is_null())
+        })
         .unwrap_or(true)
 }
 
 /// Danh sách model ứng viên theo thứ tự ưu tiên (thử lần lượt khi model trước hết lượt)
 fn pick_models(base_url: &str, ids: &[String]) -> Vec<String> {
     const SKIP: [&str; 20] = [
-        "embed", "tts", "audio", "whisper", "image", "vision-preview", "guard", "live", "moderation", "transcribe", "8b", "nano", "1b", "omni",
-        "customtools", "banana", "orpheus", "playai", "compound", "coder",
+        "embed",
+        "tts",
+        "audio",
+        "whisper",
+        "image",
+        "vision-preview",
+        "guard",
+        "live",
+        "moderation",
+        "transcribe",
+        "8b",
+        "nano",
+        "1b",
+        "omni",
+        "customtools",
+        "banana",
+        "orpheus",
+        "playai",
+        "compound",
+        "coder",
     ];
-    let clean: Vec<String> = ids.iter().map(|m| m.trim_start_matches("models/").to_string()).collect();
-    let usable: Vec<String> = clean.iter().filter(|m| !SKIP.iter().any(|k| m.to_lowercase().contains(k))).cloned().collect();
+    let clean: Vec<String> = ids
+        .iter()
+        .map(|m| m.trim_start_matches("models/").to_string())
+        .collect();
+    let usable: Vec<String> = clean
+        .iter()
+        .filter(|m| !SKIP.iter().any(|k| m.to_lowercase().contains(k)))
+        .cloned()
+        .collect();
     let mut out: Vec<String> = vec![];
     let mut push = |m: &str| {
         if !out.iter().any(|x| x == m) {
@@ -200,7 +244,10 @@ fn pick_models(base_url: &str, ids: &[String]) -> Vec<String> {
         if usable.iter().any(|m| m == "gemini-flash-latest") {
             push("gemini-flash-latest");
         }
-        let mut versioned: Vec<(Vec<u32>, &String)> = usable.iter().filter_map(|m| gemini_version(m).map(|v| (v, m))).collect();
+        let mut versioned: Vec<(Vec<u32>, &String)> = usable
+            .iter()
+            .filter_map(|m| gemini_version(m).map(|v| (v, m)))
+            .collect();
         versioned.sort_by(|a, b| b.0.cmp(&a.0));
         for (_, m) in versioned.iter().take(3) {
             push(m);
@@ -210,7 +257,14 @@ fn pick_models(base_url: &str, ids: &[String]) -> Vec<String> {
         }
     } else if base_url.contains("openrouter") {
         let free: Vec<&String> = usable.iter().filter(|m| m.ends_with(":free")).collect();
-        for good in ["deepseek", "qwen", "llama-3.3-70b", "gemini", "gpt-oss", "mistral"] {
+        for good in [
+            "deepseek",
+            "qwen",
+            "llama-3.3-70b",
+            "gemini",
+            "gpt-oss",
+            "mistral",
+        ] {
             for m in free.iter().filter(|m| m.contains(good)) {
                 push(m);
             }
@@ -219,7 +273,9 @@ fn pick_models(base_url: &str, ids: &[String]) -> Vec<String> {
             push(m);
         }
     } else if is_lmstudio(base_url) {
-        for pref in ["gemma-4", "gemma4", "gemma-3", "gemma3", "qwen3", "qwen2.5", "llama"] {
+        for pref in [
+            "gemma-4", "gemma4", "gemma-3", "gemma3", "qwen3", "qwen2.5", "llama",
+        ] {
             for m in usable.iter().filter(|m| m.to_lowercase().contains(pref)) {
                 push(m);
             }
@@ -233,7 +289,10 @@ fn pick_models(base_url: &str, ids: &[String]) -> Vec<String> {
         }
     } else if base_url.contains("groq") {
         for pref in ["llama-3.3-70b", "gpt-oss-120b", "qwen", "70b", "llama"] {
-            for m in usable.iter().filter(|m| m.contains(pref) && !m.contains("lite")) {
+            for m in usable
+                .iter()
+                .filter(|m| m.contains(pref) && !m.contains("lite"))
+            {
                 push(m);
             }
         }
@@ -248,12 +307,19 @@ fn pick_models(base_url: &str, ids: &[String]) -> Vec<String> {
 impl Llm {
     pub fn new(claude_key: String, use_claude: bool, providers: Vec<LlmProvider>) -> Self {
         // model quá tải hay treo kết nối → chờ tối đa 150s rồi coi như quá tải, đổi model khác
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(150)).build().unwrap();
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(150))
+            .build()
+            .unwrap();
         Self {
             has_claude_key: !claude_key.is_empty(),
             claude: Claude::new(claude_key),
             use_claude,
-            providers: providers.into_iter().filter(|p| p.enabled && !p.base_url.trim().is_empty()).collect(),
+            providers: providers
+                .into_iter()
+                .filter(|p| p.enabled && !p.base_url.trim().is_empty())
+                .collect(),
             http,
             resolved: Mutex::new(HashMap::new()),
             bad_models: Mutex::new(HashMap::new()),
@@ -269,12 +335,19 @@ impl Llm {
 
     fn is_exhausted(&self, name: &str) -> bool {
         let today = chrono::Local::now().date_naive();
-        self.exhausted.lock().unwrap().get(name).is_some_and(|d| *d == today)
+        self.exhausted
+            .lock()
+            .unwrap()
+            .get(name)
+            .is_some_and(|d| *d == today)
     }
 
     fn mark_exhausted(&self, name: &str, why: &str) {
         tracing::warn!("{name}: {why} — chuyển nhà khác tới hết hôm nay");
-        self.exhausted.lock().unwrap().insert(name.to_string(), chrono::Local::now().date_naive());
+        self.exhausted
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), chrono::Local::now().date_naive());
     }
 
     pub async fn list_models(&self, p: &LlmProvider) -> Result<Vec<String>> {
@@ -282,14 +355,30 @@ impl Llm {
             let _ = run_lms(&["server", "start"], 60).await;
         }
         if is_ollama(&p.base_url) {
-            let v: Value = self.http.get(format!("{}/api/tags", ollama_root(&p.base_url))).timeout(Duration::from_secs(10)).send().await?.json().await?;
-            let names: Vec<String> = v["models"].as_array().cloned().unwrap_or_default().iter().filter_map(|m| m["name"].as_str().map(String::from)).collect();
+            let v: Value = self
+                .http
+                .get(format!("{}/api/tags", ollama_root(&p.base_url)))
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await?
+                .json()
+                .await?;
+            let names: Vec<String> = v["models"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|m| m["name"].as_str().map(String::from))
+                .collect();
             if names.is_empty() {
                 bail!("Ollama chưa có model nào — chạy: ollama pull gemma4:12b");
             }
             return Ok(names);
         }
-        let mut rb = self.http.get(format!("{}/models", p.base_url.trim_end_matches('/'))).timeout(Duration::from_secs(30));
+        let mut rb = self
+            .http
+            .get(format!("{}/models", p.base_url.trim_end_matches('/')))
+            .timeout(Duration::from_secs(30));
         if !p.api_key.is_empty() {
             rb = rb.bearer_auth(&p.api_key);
         }
@@ -297,26 +386,54 @@ impl Llm {
         let status = resp.status();
         let v: Value = resp.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
-            bail!("HTTP {status}: {}", v["error"]["message"].as_str().unwrap_or(""));
+            bail!(
+                "HTTP {status}: {}",
+                v["error"]["message"].as_str().unwrap_or("")
+            );
         }
-        let arr = v["data"].as_array().or(v["models"].as_array()).cloned().unwrap_or_default();
-        Ok(arr.iter().filter_map(|m| m["id"].as_str().or(m["name"].as_str()).map(String::from)).collect())
+        let arr = v["data"]
+            .as_array()
+            .or(v["models"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(arr
+            .iter()
+            .filter_map(|m| m["id"].as_str().or(m["name"].as_str()).map(String::from))
+            .collect())
     }
 
     fn model_bad(&self, provider: &str, model: &str) -> bool {
         let now = chrono::Local::now();
-        self.bad_models.lock().unwrap().get(&(provider.to_string(), model.to_string())).is_some_and(|until| *until > now)
+        self.bad_models
+            .lock()
+            .unwrap()
+            .get(&(provider.to_string(), model.to_string()))
+            .is_some_and(|until| *until > now)
     }
 
     fn mark_model_bad(&self, provider: &str, model: &str) {
-        let tomorrow = chrono::Local::now().date_naive().succ_opt().unwrap().and_hms_opt(0, 0, 0).unwrap();
-        let until = tomorrow.and_local_timezone(chrono::Local).earliest().unwrap_or_else(chrono::Local::now);
-        self.bad_models.lock().unwrap().insert((provider.to_string(), model.to_string()), until);
+        let tomorrow = chrono::Local::now()
+            .date_naive()
+            .succ_opt()
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let until = tomorrow
+            .and_local_timezone(chrono::Local)
+            .earliest()
+            .unwrap_or_else(chrono::Local::now);
+        self.bad_models
+            .lock()
+            .unwrap()
+            .insert((provider.to_string(), model.to_string()), until);
     }
 
     fn mark_model_busy(&self, provider: &str, model: &str) {
         let until = chrono::Local::now() + chrono::Duration::minutes(15);
-        self.bad_models.lock().unwrap().insert((provider.to_string(), model.to_string()), until);
+        self.bad_models
+            .lock()
+            .unwrap()
+            .insert((provider.to_string(), model.to_string()), until);
     }
 
     /// Mọi model ứng viên của nhà này đều đang bị tạm bỏ qua → khỏi gọi
@@ -340,18 +457,32 @@ impl Llm {
                     bail!("không có model dùng được");
                 }
                 tracing::info!("{}: model ứng viên {:?}", p.name, l);
-                self.resolved.lock().unwrap().insert(p.name.clone(), l.clone());
+                self.resolved
+                    .lock()
+                    .unwrap()
+                    .insert(p.name.clone(), l.clone());
                 l
             }
         };
-        list.into_iter().find(|m| !self.model_bad(&p.name, m)).ok_or_else(|| anyhow!("mọi model đều hết lượt"))
+        list.into_iter()
+            .find(|m| !self.model_bad(&p.name, m))
+            .ok_or_else(|| anyhow!("mọi model đều hết lượt"))
     }
 
-    async fn call_openai(&self, p: &LlmProvider, a: &Ask<'_>, shrink: f32) -> std::result::Result<(String, String), Fail> {
+    async fn call_openai(
+        &self,
+        p: &LlmProvider,
+        a: &Ask<'_>,
+        shrink: f32,
+    ) -> std::result::Result<(String, String), Fail> {
         let model = self.model_for(p).await.map_err(|e| {
             let msg = format!("{e:#}");
             if msg.contains("Connection refused") || msg.contains("chưa có model") {
-                Fail::Exhausted(if msg.contains("chưa có model") { msg } else { "chưa chạy trên máy này".into() })
+                Fail::Exhausted(if msg.contains("chưa có model") {
+                    msg
+                } else {
+                    "chưa chạy trên máy này".into()
+                })
             } else {
                 Fail::Next(format!("không chọn được model: {msg}"))
             }
@@ -365,7 +496,9 @@ impl Llm {
             );
         }
         if is_ollama(&p.base_url) {
-            return self.call_ollama(p, &model, &system, &user, a.schema.is_some()).await;
+            return self
+                .call_ollama(p, &model, &system, &user, a.schema.is_some())
+                .await;
         }
         if is_lmstudio(&p.base_url) {
             self.ensure_lmstudio_loaded(p, &model).await;
@@ -384,7 +517,9 @@ impl Llm {
             if use_format {
                 body["response_format"] = match (&a.schema, is_lmstudio(&p.base_url)) {
                     // LM Studio: ép đúng khuôn bằng grammar → JSON luôn hợp lệ
-                    (Some(schema), true) => json!({"type": "json_schema", "json_schema": {"name": "output", "strict": true, "schema": schema}}),
+                    (Some(schema), true) => {
+                        json!({"type": "json_schema", "json_schema": {"name": "output", "strict": true, "schema": schema}})
+                    }
                     _ => json!({"type": "json_object"}),
                 };
             }
@@ -410,11 +545,19 @@ impl Llm {
                 Err(e) => return Err(Fail::Next(format!("lỗi mạng: {e}"))),
             };
             let status = resp.status().as_u16();
-            let retry_after = resp.headers().get("retry-after").and_then(|h| h.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
+            let retry_after = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok());
             let text = resp.text().await.unwrap_or_default();
             if (200..300).contains(&status) {
-                let v: Value = serde_json::from_str(&text).map_err(|e| Fail::Next(format!("phản hồi lạ: {e}")))?;
-                let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+                let v: Value = serde_json::from_str(&text)
+                    .map_err(|e| Fail::Next(format!("phản hồi lạ: {e}")))?;
+                let content = v["choices"][0]["message"]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
                 if content.trim().is_empty() {
                     return Err(Fail::Next("trả lời rỗng".into()));
                 }
@@ -423,10 +566,30 @@ impl Llm {
             let low = text.to_lowercase();
             match status {
                 413 => return Err(Fail::TooLarge(shrink_ratio(&text))),
-                400 | 429 if ["too large", "context length", "maximum context", "reduce the length", "too many tokens"].iter().any(|k| low.contains(k)) => {
+                400 | 429
+                    if [
+                        "too large",
+                        "context length",
+                        "maximum context",
+                        "reduce the length",
+                        "too many tokens",
+                    ]
+                    .iter()
+                    .any(|k| low.contains(k)) =>
+                {
                     return Err(Fail::TooLarge(shrink_ratio(&text)))
                 }
-                429 if ["quota", "per day", "daily", "exhausted", "billing", "credits"].iter().any(|k| low.contains(k)) => {
+                429 if [
+                    "quota",
+                    "per day",
+                    "daily",
+                    "exhausted",
+                    "billing",
+                    "credits",
+                ]
+                .iter()
+                .any(|k| low.contains(k)) =>
+                {
                     return Err(Fail::ModelQuota(model))
                 }
                 429 if attempt < 3 => {
@@ -434,9 +597,13 @@ impl Llm {
                     tracing::warn!("{}: bị giới hạn tốc độ, chờ {wait}s", p.name);
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                 }
-                401 | 403 => return Err(Fail::Exhausted(format!("key không hợp lệ (HTTP {status})"))),
+                401 | 403 => {
+                    return Err(Fail::Exhausted(format!("key không hợp lệ (HTTP {status})")))
+                }
                 402 => return Err(Fail::Exhausted("hết credit".into())),
-                400 if (low.contains("does not support") || low.contains("not supported")) && !low.contains("response_format") => {
+                400 if (low.contains("does not support") || low.contains("not supported"))
+                    && !low.contains("response_format") =>
+                {
                     return Err(Fail::ModelQuota(model))
                 }
                 400 if use_format => {
@@ -451,7 +618,10 @@ impl Llm {
                 503 | 529 => return Err(Fail::ModelBusy(model)),
                 _ => {
                     let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    return Err(Fail::Next(format!("HTTP {status}: {}", one_line.chars().take(200).collect::<String>())));
+                    return Err(Fail::Next(format!(
+                        "HTTP {status}: {}",
+                        one_line.chars().take(200).collect::<String>()
+                    )));
                 }
             }
         }
@@ -467,9 +637,24 @@ impl Llm {
         let _ = run_lms(&["server", "start"], 60).await;
         let _ = run_lms(&["unload", "--all"], 60).await;
         // --ttl 900: không dùng 15 phút thì LM Studio tự nhả RAM (lưới an toàn nếu ShortPilot bị tắt ngang)
-        match run_lms(&["load", model, "--context-length", "16384", "--ttl", "900", "--yes"], 300).await {
+        match run_lms(
+            &[
+                "load",
+                model,
+                "--context-length",
+                "16384",
+                "--ttl",
+                "900",
+                "--yes",
+            ],
+            300,
+        )
+        .await
+        {
             Ok(_) => tracing::info!("LM Studio: đã nạp {model} (ngữ cảnh 16K)"),
-            Err(e) => tracing::warn!("LM Studio: không nạp sẵn được {model}, dùng nạp tự động: {e:#}"),
+            Err(e) => {
+                tracing::warn!("LM Studio: không nạp sẵn được {model}, dùng nạp tự động: {e:#}")
+            }
         }
         self.lms_loaded.lock().unwrap().insert(key);
     }
@@ -485,7 +670,13 @@ impl Llm {
                 self.lms_loaded.lock().unwrap().clear();
             }
             if is_ollama(&p.base_url) {
-                let models = self.resolved.lock().unwrap().get(&p.name).cloned().unwrap_or_default();
+                let models = self
+                    .resolved
+                    .lock()
+                    .unwrap()
+                    .get(&p.name)
+                    .cloned()
+                    .unwrap_or_default();
                 for m in models {
                     let _ = self
                         .http
@@ -500,7 +691,14 @@ impl Llm {
     }
 
     /// Gọi Ollama bằng API riêng: đặt num_ctx 16K (mặc định chỉ ~4K, sẽ cắt mất hướng dẫn)
-    async fn call_ollama(&self, p: &LlmProvider, model: &str, system: &str, user: &str, json_mode: bool) -> std::result::Result<(String, String), Fail> {
+    async fn call_ollama(
+        &self,
+        p: &LlmProvider,
+        model: &str,
+        system: &str,
+        user: &str,
+        json_mode: bool,
+    ) -> std::result::Result<(String, String), Fail> {
         let mut body = json!({
             "model": model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -520,11 +718,25 @@ impl Llm {
             .json(&body)
             .send()
             .await
-            .map_err(|e| if e.is_connect() { Fail::Exhausted("Ollama chưa chạy (mở app Ollama hoặc `brew services start ollama`)".into()) } else { Fail::Next(format!("Ollama: {e}")) })?;
+            .map_err(|e| {
+                if e.is_connect() {
+                    Fail::Exhausted(
+                        "Ollama chưa chạy (mở app Ollama hoặc `brew services start ollama`)".into(),
+                    )
+                } else {
+                    Fail::Next(format!("Ollama: {e}"))
+                }
+            })?;
         let status = resp.status();
-        let v: Value = resp.json().await.map_err(|e| Fail::Next(format!("phản hồi lạ: {e}")))?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|e| Fail::Next(format!("phản hồi lạ: {e}")))?;
         if !status.is_success() {
-            return Err(Fail::Next(format!("Ollama HTTP {status}: {}", v["error"].as_str().unwrap_or(""))));
+            return Err(Fail::Next(format!(
+                "Ollama HTTP {status}: {}",
+                v["error"].as_str().unwrap_or("")
+            )));
         }
         let content = v["message"]["content"].as_str().unwrap_or("").to_string();
         if content.trim().is_empty() {
@@ -550,7 +762,10 @@ impl Llm {
                             if let Some(schema) = &a.schema {
                                 match extract_json(&text) {
                                     Ok(v) if schema_ok(&v, schema) => {
-                                        return Ok(Answer { text: v.to_string(), provider: p.name.clone() });
+                                        return Ok(Answer {
+                                            text: v.to_string(),
+                                            provider: p.name.clone(),
+                                        });
                                     }
                                     _ => {
                                         json_fails += 1;
@@ -563,7 +778,10 @@ impl Llm {
                                     }
                                 }
                             }
-                            return Ok(Answer { text, provider: p.name.clone() });
+                            return Ok(Answer {
+                                text,
+                                provider: p.name.clone(),
+                            });
                         }
                         Err(Fail::Exhausted(why)) => {
                             self.mark_exhausted(&p.name, &why);
@@ -582,7 +800,10 @@ impl Llm {
                         }
                         Err(Fail::ModelBusy(model)) => {
                             self.mark_model_busy(&p.name, &model);
-                            tracing::warn!("{}: model {model} đang quá tải, thử model khác", p.name);
+                            tracing::warn!(
+                                "{}: model {model} đang quá tải, thử model khác",
+                                p.name
+                            );
                             errors.push(format!("{}/{model}: quá tải", p.name));
                             if p.model.trim() != "auto" && !p.model.trim().is_empty() {
                                 break;
@@ -594,7 +815,11 @@ impl Llm {
                                 break;
                             }
                             shrink *= r;
-                            tracing::warn!("{}: yêu cầu quá dài, rút gọn còn {:.0}% rồi gửi lại", p.name, shrink * 100.0);
+                            tracing::warn!(
+                                "{}: yêu cầu quá dài, rút gọn còn {:.0}% rồi gửi lại",
+                                p.name,
+                                shrink * 100.0
+                            );
                         }
                         Err(Fail::Next(why)) => {
                             tracing::warn!("{}: {why}", p.name);
@@ -607,17 +832,23 @@ impl Llm {
         }
         if self.use_claude && self.has_claude_key {
             let text = self.claude.ask(a).await?;
-            return Ok(Answer { text, provider: "Claude".into() });
+            return Ok(Answer {
+                text,
+                provider: "Claude".into(),
+            });
         }
         if errors.is_empty() {
-            bail!("Chưa cấu hình nhà cung cấp AI nào (thêm key Gemini/Groq/OpenRouter hoặc Claude)");
+            bail!(
+                "Chưa cấu hình nhà cung cấp AI nào (thêm key Gemini/Groq/OpenRouter hoặc Claude)"
+            );
         }
         bail!("Mọi nhà cung cấp AI đều lỗi: {}", errors.join("; "))
     }
 
     pub async fn ask_json(&self, a: Ask<'_>) -> Result<(Value, String)> {
         let ans = self.ask(a).await?;
-        let v = extract_json(&ans.text).map_err(|e| anyhow!("JSON không hợp lệ từ {}: {e}", ans.provider))?;
+        let v = extract_json(&ans.text)
+            .map_err(|e| anyhow!("JSON không hợp lệ từ {}: {e}", ans.provider))?;
         Ok((v, ans.provider))
     }
 
@@ -625,7 +856,14 @@ impl Llm {
     pub async fn test_all(&self) -> Vec<(String, String)> {
         let mut out = vec![];
         for p in &self.providers {
-            let a = Ask { model: "", system: "Trả lời đúng 1 từ.", user: "Nói: OK".into(), effort: "low", schema: None, tools: None };
+            let a = Ask {
+                model: "",
+                system: "Trả lời đúng 1 từ.",
+                user: "Nói: OK".into(),
+                effort: "low",
+                schema: None,
+                tools: None,
+            };
             let mut line = String::new();
             for _ in 0..4 {
                 match self.call_openai(p, &a, 1.0).await {
@@ -670,49 +908,110 @@ mod tests {
 
     #[test]
     fn json_from_fenced_and_think() {
-        let v = extract_json("<think>hmm {x}</think>\n```json\n{\"score\": 85, \"fixes\": \"a\"}\n```").unwrap();
+        let v =
+            extract_json("<think>hmm {x}</think>\n```json\n{\"score\": 85, \"fixes\": \"a\"}\n```")
+                .unwrap();
         assert_eq!(v["score"], 85);
     }
 
     #[test]
     fn picks_gemini_flash_stable() {
-        let ids: Vec<String> = ["models/gemini-2.0-flash", "models/gemini-2.5-flash", "models/gemini-2.5-flash-lite", "models/gemini-3-flash-preview", "models/text-embedding-004"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        assert_eq!(pick_models("https://generativelanguage.googleapis.com/v1beta/openai", &ids)[0], "gemini-2.5-flash");
+        let ids: Vec<String> = [
+            "models/gemini-2.0-flash",
+            "models/gemini-2.5-flash",
+            "models/gemini-2.5-flash-lite",
+            "models/gemini-3-flash-preview",
+            "models/text-embedding-004",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            pick_models(
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                &ids
+            )[0],
+            "gemini-2.5-flash"
+        );
     }
 
     #[test]
     fn picks_openrouter_free() {
-        let ids: Vec<String> = ["openai/gpt-5", "deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(pick_models("https://openrouter.ai/api/v1", &ids)[0], "deepseek/deepseek-chat:free");
+        let ids: Vec<String> = [
+            "openai/gpt-5",
+            "deepseek/deepseek-chat:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            pick_models("https://openrouter.ai/api/v1", &ids)[0],
+            "deepseek/deepseek-chat:free"
+        );
     }
 
     #[test]
     fn gemini_real_list_prefers_latest_alias_not_omni() {
         let ids: Vec<String> = [
-            "gemini-flash-latest", "gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-omni-1.2-flash",
-            "gemini-3-flash-preview", "gemini-3.8-flash-tts", "gemini-flash-lite-latest", "gemini-3.1-flash-lite",
+            "gemini-flash-latest",
+            "gemini-2.5-flash",
+            "gemini-3.5-flash",
+            "gemini-3.7-flash",
+            "gemini-3.8-flash",
+            "gemini-omni-1.2-flash",
+            "gemini-3-flash-preview",
+            "gemini-3.8-flash-tts",
+            "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite",
         ]
         .iter()
         .map(|s| format!("models/{s}"))
         .collect();
-        let l = pick_models("https://generativelanguage.googleapis.com/v1beta/openai", &ids);
-        assert_eq!(l, vec!["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash"]);
+        let l = pick_models(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            &ids,
+        );
+        assert_eq!(
+            l,
+            vec![
+                "gemini-flash-latest",
+                "gemini-3.8-flash",
+                "gemini-3.7-flash",
+                "gemini-3.5-flash"
+            ]
+        );
     }
 
     #[test]
     fn ollama_prefers_gemma4_and_skips_non_chat() {
-        let ids: Vec<String> = ["qwen2.5:14b", "gemma4:12b", "nomic-embed-text:latest"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(pick_models("http://localhost:11434/v1", &ids)[0], "gemma4:12b");
-        let groq: Vec<String> = ["canopylabs/orpheus-v1-english", "openai/gpt-oss-120b"].iter().map(|s| s.to_string()).collect();
-        assert!(!pick_models("https://api.groq.com/openai/v1", &groq).iter().any(|m| m.contains("orpheus")));
+        let ids: Vec<String> = ["qwen2.5:14b", "gemma4:12b", "nomic-embed-text:latest"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            pick_models("http://localhost:11434/v1", &ids)[0],
+            "gemma4:12b"
+        );
+        let groq: Vec<String> = ["canopylabs/orpheus-v1-english", "openai/gpt-oss-120b"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(!pick_models("https://api.groq.com/openai/v1", &groq)
+            .iter()
+            .any(|m| m.contains("orpheus")));
     }
 
     #[test]
     fn lmstudio_prefers_gemma4_skips_embeddings() {
-        let ids: Vec<String> = ["text-embedding-nomic-embed-text-v1.5", "qwen/qwen3-14b", "google/gemma-4-12b"].iter().map(|s| s.to_string()).collect();
+        let ids: Vec<String> = [
+            "text-embedding-nomic-embed-text-v1.5",
+            "qwen/qwen3-14b",
+            "google/gemma-4-12b",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let l = pick_models("http://localhost:1234/v1", &ids);
         assert_eq!(l[0], "google/gemma-4-12b");
         assert!(!l.iter().any(|m| m.contains("embed")));

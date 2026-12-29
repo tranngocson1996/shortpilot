@@ -29,7 +29,10 @@ pub struct Look {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn fontdb() -> Arc<usvg::fontdb::Database> {
@@ -79,7 +82,9 @@ pub fn wrap(text: &str, font_px: f32, max_w: f32, factor: f32) -> Vec<String> {
 }
 
 fn svg_doc(w: u32, h: u32, body: &str) -> String {
-    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="{SANS}">{body}</svg>"#)
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="{SANS}">{body}</svg>"#
+    )
 }
 
 /// Nền tự tạo: gradient + lưới mờ + 2 quầng sáng màu nhấn
@@ -122,14 +127,24 @@ fn handle_svg(look: &Look) -> String {
 }
 
 /// Khối chữ căn giữa, trả về (svg, chiều cao)
-fn centered_text(text: &str, y_center: f32, font_px: f32, color: &str, max_w: f32) -> (String, f32) {
+fn centered_text(
+    text: &str,
+    y_center: f32,
+    font_px: f32,
+    color: &str,
+    max_w: f32,
+) -> (String, f32) {
     let lines = wrap(text, font_px, max_w, 0.56);
     let lh = font_px * 1.22;
     let total = lines.len() as f32 * lh;
     let mut y = y_center - total / 2.0 + font_px * 0.85;
     let mut s = String::new();
     for l in &lines {
-        s += &format!(r#"<text x="{}" y="{y:.0}" text-anchor="middle" font-size="{font_px}" font-weight="800" fill="{color}">{}</text>"#, W / 2, esc(l));
+        s += &format!(
+            r#"<text x="{}" y="{y:.0}" text-anchor="middle" font-size="{font_px}" font-weight="800" fill="{color}">{}</text>"#,
+            W / 2,
+            esc(l)
+        );
         y += lh;
     }
     (s, total)
@@ -147,11 +162,90 @@ fn title_size(text: &str) -> f32 {
 // ---------------- Tô màu code đơn giản ----------------
 
 const KEYWORDS: &[&str] = &[
-    "def", "return", "if", "else", "elif", "for", "while", "in", "not", "and", "or", "import", "from", "as", "class", "try", "except", "finally", "with", "lambda",
-    "yield", "async", "await", "const", "let", "var", "function", "new", "this", "export", "default", "extends", "catch", "throw", "typeof", "fn", "pub", "use",
-    "struct", "impl", "match", "mut", "enum", "trait", "where", "go", "func", "package", "type", "interface", "public", "private", "static", "void", "int",
-    "string", "bool", "SELECT", "FROM", "WHERE", "JOIN", "ON", "GROUP", "BY", "ORDER", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "LIMIT", "AND", "OR",
-    "None", "True", "False", "null", "true", "false", "undefined", "self", "echo", "sudo",
+    "def",
+    "return",
+    "if",
+    "else",
+    "elif",
+    "for",
+    "while",
+    "in",
+    "not",
+    "and",
+    "or",
+    "import",
+    "from",
+    "as",
+    "class",
+    "try",
+    "except",
+    "finally",
+    "with",
+    "lambda",
+    "yield",
+    "async",
+    "await",
+    "const",
+    "let",
+    "var",
+    "function",
+    "new",
+    "this",
+    "export",
+    "default",
+    "extends",
+    "catch",
+    "throw",
+    "typeof",
+    "fn",
+    "pub",
+    "use",
+    "struct",
+    "impl",
+    "match",
+    "mut",
+    "enum",
+    "trait",
+    "where",
+    "go",
+    "func",
+    "package",
+    "type",
+    "interface",
+    "public",
+    "private",
+    "static",
+    "void",
+    "int",
+    "string",
+    "bool",
+    "SELECT",
+    "FROM",
+    "WHERE",
+    "JOIN",
+    "ON",
+    "GROUP",
+    "BY",
+    "ORDER",
+    "INSERT",
+    "INTO",
+    "VALUES",
+    "UPDATE",
+    "SET",
+    "DELETE",
+    "LIMIT",
+    "AND",
+    "OR",
+    "None",
+    "True",
+    "False",
+    "null",
+    "true",
+    "false",
+    "undefined",
+    "self",
+    "echo",
+    "sudo",
 ];
 
 fn code_spans(line: &str) -> Vec<(String, &'static str)> {
@@ -162,7 +256,10 @@ fn code_spans(line: &str) -> Vec<(String, &'static str)> {
     while i < chars.len() {
         let c = chars[i];
         let rest: String = chars[i..].iter().collect();
-        if rest.starts_with("//") || rest.starts_with("--") || (c == '#' && !rest.starts_with("#include")) {
+        if rest.starts_with("//")
+            || rest.starts_with("--")
+            || (c == '#' && !rest.starts_with("#include"))
+        {
             push(&mut out, rest, "#8b949e");
             break;
         }
@@ -250,7 +347,13 @@ const CODE_COLS: usize = 40;
 const MAX_LINES: usize = 11;
 
 /// Cửa sổ editor/terminal; `lines` = danh sách dòng đã tô màu, chỉ hiện `shown` dòng đầu
-fn window_svg(title: &str, terminal: bool, lines: &[Vec<(String, &'static str)>], shown: usize, top: f32) -> String {
+fn window_svg(
+    title: &str,
+    terminal: bool,
+    lines: &[Vec<(String, &'static str)>],
+    shown: usize,
+    top: f32,
+) -> String {
     let x = 60.0;
     let w = 960.0;
     let h = 70.0 + 36.0 + lines.len() as f32 * CODE_LH + 28.0;
@@ -272,17 +375,27 @@ fn window_svg(title: &str, terminal: bool, lines: &[Vec<(String, &'static str)>]
     );
     let mut y = top + 70.0 + 36.0 + CODE_PX * 0.8;
     for spans in lines.iter().take(shown) {
-        s += &format!(r#"<text x="{}" y="{y:.0}" font-size="{CODE_PX}" font-family="{MONO}">"#, x + 40.0);
+        s += &format!(
+            r#"<text x="{}" y="{y:.0}" font-size="{CODE_PX}" font-family="{MONO}">"#,
+            x + 40.0
+        );
         for (txt, color) in spans {
             // giữ khoảng trắng đầu dòng: thay bằng khoảng trắng không ngắt
-            s += &format!(r#"<tspan fill="{color}">{}</tspan>"#, esc(&txt.replace(' ', "\u{00a0}")));
+            s += &format!(
+                r#"<tspan fill="{color}">{}</tspan>"#,
+                esc(&txt.replace(' ', "\u{00a0}"))
+            );
         }
         s += "</text>";
         y += CODE_LH;
     }
     if shown < lines.len() || lines.is_empty() {
         // con trỏ nhấp nháy giả: ô vuông màu nhấn ở dòng kế tiếp
-        s += &format!(r##"<rect x="{}" y="{:.0}" width="18" height="34" fill="#e6edf3" fill-opacity="0.7"/>"##, x + 40.0, y - CODE_PX * 0.8);
+        s += &format!(
+            r##"<rect x="{}" y="{:.0}" width="18" height="34" fill="#e6edf3" fill-opacity="0.7"/>"##,
+            x + 40.0,
+            y - CODE_PX * 0.8
+        );
     }
     s
 }
@@ -307,7 +420,14 @@ fn reveal_durations(n: usize, dur: f64) -> Vec<f64> {
 }
 
 /// Vẽ lớp phủ (nền trong suốt) cho 1 cảnh. Trả về danh sách (ảnh, thời lượng)
-pub fn overlay_frames(sc: &Scene, look: &Look, has_media: bool, dur: f64, dir: &Path, idx: usize) -> Result<Vec<(PathBuf, f64)>> {
+pub fn overlay_frames(
+    sc: &Scene,
+    look: &Look,
+    has_media: bool,
+    dur: f64,
+    dir: &Path,
+    idx: usize,
+) -> Result<Vec<(PathBuf, f64)>> {
     let dim = if has_media {
         r##"<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.35"/><stop offset="0.5" stop-color="#000" stop-opacity="0.45"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#dim)"/>"##
     } else {
@@ -334,25 +454,38 @@ pub fn overlay_frames(sc: &Scene, look: &Look, has_media: bool, dur: f64, dir: &
                 );
                 let mut ly = y + 30.0 + 48.0;
                 for l in &lines {
-                    c += &format!(r##"<text x="200" y="{ly}" font-size="50" font-weight="700" fill="#ffffff">{}</text>"##, esc(l));
+                    c += &format!(
+                        r##"<text x="200" y="{ly}" font-size="50" font-weight="700" fill="#ffffff">{}</text>"##,
+                        esc(l)
+                    );
                     ly += 62.0;
                 }
                 cards.push(c);
                 y += ch + 26.0;
             }
             for k in 1..=cards.len().max(1) {
-                frames.push(format!("{base}{head}{}", cards.iter().take(k).cloned().collect::<String>()));
+                frames.push(format!(
+                    "{base}{head}{}",
+                    cards.iter().take(k).cloned().collect::<String>()
+                ));
             }
         }
         "code" | "terminal" => {
             let terminal = sc.kind == "terminal";
-            let raw: Vec<String> = if terminal { sc.items.clone() } else { sc.code.lines().map(String::from).collect() };
+            let raw: Vec<String> = if terminal {
+                sc.items.clone()
+            } else {
+                sc.code.lines().map(String::from).collect()
+            };
             let mut lines: Vec<Vec<(String, &'static str)>> = vec![];
             for l in raw.iter() {
                 for part in hard_wrap(l.trim_end(), CODE_COLS) {
                     lines.push(if terminal {
                         if let Some(cmd) = part.strip_prefix("$ ").or(part.strip_prefix("$")) {
-                            vec![("$ ".into(), "#4ade80"), (cmd.trim_start().to_string(), "#f5f5f5")]
+                            vec![
+                                ("$ ".into(), "#4ade80"),
+                                (cmd.trim_start().to_string(), "#f5f5f5"),
+                            ]
                         } else {
                             vec![(part, "#a1a1aa")]
                         }
@@ -363,13 +496,24 @@ pub fn overlay_frames(sc: &Scene, look: &Look, has_media: bool, dur: f64, dir: &
             }
             lines.truncate(MAX_LINES);
             let (head, hh) = heading(&sc.text, look, 330.0);
-            let top = if hh > 0.0 { 330.0 + hh / 2.0 + 50.0 } else { 360.0 };
-            let title = if terminal { "Terminal".to_string() } else { filename_for(&sc.lang) };
+            let top = if hh > 0.0 {
+                330.0 + hh / 2.0 + 50.0
+            } else {
+                360.0
+            };
+            let title = if terminal {
+                "Terminal".to_string()
+            } else {
+                filename_for(&sc.lang)
+            };
             // hiện dần theo nhóm dòng, tối đa 6 bước
             let steps = lines.len().clamp(1, 6);
             for k in 1..=steps {
                 let shown = (lines.len() * k).div_ceil(steps);
-                frames.push(format!("{base}{head}{}", window_svg(&title, terminal, &lines, shown, top)));
+                frames.push(format!(
+                    "{base}{head}{}",
+                    window_svg(&title, terminal, &lines, shown, top)
+                ));
             }
         }
         "outro" => {
@@ -380,14 +524,26 @@ pub fn overlay_frames(sc: &Scene, look: &Look, has_media: bool, dur: f64, dir: &
                 a = look.accent,
                 ty = by + 72.0
             );
-            let who = if look.handle.trim().is_empty() { look.channel.clone() } else { look.handle.clone() };
-            s += &format!(r##"<text x="540" y="{}" text-anchor="middle" font-size="44" font-weight="700" fill="#ffffff" fill-opacity="0.8">{}</text>"##, by + 200.0, esc(&who));
+            let who = if look.handle.trim().is_empty() {
+                look.channel.clone()
+            } else {
+                look.handle.clone()
+            };
+            s += &format!(
+                r##"<text x="540" y="{}" text-anchor="middle" font-size="44" font-weight="700" fill="#ffffff" fill-opacity="0.8">{}</text>"##,
+                by + 200.0,
+                esc(&who)
+            );
             frames.push(format!("{base}{s}"));
         }
         "hook" => {
             let size = title_size(&sc.text);
             let (t, th) = centered_text(&sc.text, 700.0, size, "#ffffff", 920.0);
-            let bar = format!(r#"<rect x="440" y="{}" width="200" height="14" rx="7" fill="{}"/>"#, 700.0 + th / 2.0 + 40.0, look.accent);
+            let bar = format!(
+                r#"<rect x="440" y="{}" width="200" height="14" rx="7" fill="{}"/>"#,
+                700.0 + th / 2.0 + 40.0,
+                look.accent
+            );
             frames.push(format!("{base}{t}{bar}"));
         }
         _ => {
@@ -429,7 +585,11 @@ pub fn cues(words: &[Word], max_words: usize) -> Vec<Cue> {
         if cur.is_empty() {
             return;
         }
-        out.push(Cue { words: cur.iter().map(|w| w.text.clone()).collect(), starts: cur.iter().map(|w| w.start).collect(), end: cur.last().unwrap().end });
+        out.push(Cue {
+            words: cur.iter().map(|w| w.text.clone()).collect(),
+            starts: cur.iter().map(|w| w.start).collect(),
+            end: cur.last().unwrap().end,
+        });
         cur.clear();
     };
     for w in words {
@@ -472,7 +632,11 @@ fn subtitle_svg(words: &[String], active: Option<usize>, highlight: &str) -> Str
             W / 2
         );
         for (k, i) in row.iter().enumerate() {
-            let fill = if Some(*i) == active { highlight } else { "#ffffff" };
+            let fill = if Some(*i) == active {
+                highlight
+            } else {
+                "#ffffff"
+            };
             let sp = if k + 1 < row.len() { " " } else { "" };
             s += &format!(r#"<tspan fill="{fill}">{}{sp}</tspan>"#, esc(&upper[*i]));
         }
@@ -483,7 +647,13 @@ fn subtitle_svg(words: &[String], active: Option<usize>, highlight: &str) -> Str
 }
 
 /// Dựng chuỗi ảnh phụ đề phủ toàn bộ video (ảnh trống ở quãng không có lời)
-pub fn subtitle_frames(words: &[Word], total: f64, max_words: usize, highlight: &str, dir: &Path) -> Result<Vec<(PathBuf, f64)>> {
+pub fn subtitle_frames(
+    words: &[Word],
+    total: f64,
+    max_words: usize,
+    highlight: &str,
+    dir: &Path,
+) -> Result<Vec<(PathBuf, f64)>> {
     let blank = dir.join("sub-blank.png");
     render_png(&svg_doc(W, SUB_H, ""), W, SUB_H, &blank)?;
     let cs = cues(words, max_words);
@@ -493,7 +663,11 @@ pub fn subtitle_frames(words: &[Word], total: f64, max_words: usize, highlight: 
     for (ci, c) in cs.iter().enumerate() {
         let next_start = cs.get(ci + 1).map(|x| x.starts[0]).unwrap_or(total);
         // giữ cụm tới khi cụm sau bắt đầu (nếu nghỉ ngắn) hoặc thêm 0.25s sau từ cuối
-        let end = if next_start - c.end < 0.5 { next_start } else { (c.end + 0.25).min(next_start) };
+        let end = if next_start - c.end < 0.5 {
+            next_start
+        } else {
+            (c.end + 0.25).min(next_start)
+        };
         if c.starts[0] > t + 0.01 {
             out.push((blank.clone(), c.starts[0] - t));
             t = c.starts[0];
@@ -522,12 +696,22 @@ mod tests {
     use super::*;
 
     fn w(t: &str, s: f64, e: f64) -> Word {
-        Word { text: t.into(), start: s, end: e }
+        Word {
+            text: t.into(),
+            start: s,
+            end: e,
+        }
     }
 
     #[test]
     fn cues_break_on_pause_and_size() {
-        let ws = vec![w("a", 0.0, 0.2), w("b", 0.2, 0.4), w("c", 0.4, 0.6), w("d", 0.6, 0.8), w("e", 1.5, 1.7)];
+        let ws = vec![
+            w("a", 0.0, 0.2),
+            w("b", 0.2, 0.4),
+            w("c", 0.4, 0.6),
+            w("d", 0.6, 0.8),
+            w("e", 1.5, 1.7),
+        ];
         let c = cues(&ws, 3);
         assert_eq!(c.len(), 3);
         assert_eq!(c[0].words, vec!["a", "b", "c"]);

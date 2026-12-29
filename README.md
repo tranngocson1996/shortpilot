@@ -1,3 +1,83 @@
-# shortpilot
+# ShortPilot
 
-App desktop (macOS + Windows) sản xuất video ngắn bằng AI cho TikTok, YouTube Shorts, Facebook Reels.
+App desktop (macOS + Windows) sản xuất video ngắn dọc 9:16 bằng AI cho TikTok, YouTube Shorts, Facebook Reels.
+
+```
+Chủ đề + thể loại
+  → AI viết kịch bản theo cảnh (LM Studio / Ollama / Gemini / Groq / OpenRouter → Claude)
+  → Bạn sửa kịch bản trong app
+  → Giọng đọc Microsoft Edge TTS (miễn phí, có HoaiMy / NamMinh tiếng Việt)
+  → Vẽ cảnh: mở đầu, gạch đầu dòng, code, terminal, video minh hoạ (Pexels), kết
+  → Phụ đề karaoke tô màu từng chữ
+  → Ghép bằng ffmpeg: 1080×1920, 30fps, âm lượng chuẩn -14 LUFS, nhạc nền tự giảm khi có giọng
+  → video.mp4 + cover.jpg + post.txt (tiêu đề, caption, hashtag)
+```
+
+## Thể loại
+
+| Nhóm | Thể loại | Trạng thái |
+|---|---|---|
+| IT | Giải thích khái niệm · Mẹo / lệnh hay · Lỗi hay gặp · Tin công nghệ nhanh | Dùng được |
+| Bán hàng | Review sản phẩm affiliate | Giai đoạn 2 |
+| Drama | Phim ngắn | Giai đoạn 3 |
+
+Thêm thể loại mới: viết prompt trong `src/prompts/<id>.md` và khai báo trong `script::templates()`.
+
+## Cài đặt cần có
+
+- **ffmpeg**: macOS `brew install ffmpeg` · Windows `winget install Gyan.FFmpeg` (hoặc chọn đường dẫn trong Cài đặt).
+- **Một nguồn AI**: LM Studio / Ollama chạy trên máy (miễn phí), hoặc key Gemini / Groq / OpenRouter (miễn phí), hoặc Claude API key.
+- **Pexels API key** (tuỳ chọn, miễn phí tại pexels.com/api) để có video nền thật. Không có thì dùng nền tự tạo.
+
+## App desktop (Tauri)
+
+- `desktop/src-tauri`: app Tauri 2, gọi thẳng thư viện lõi `shortpilot`.
+- `desktop/ui`: giao diện HTML/CSS/JS thuần (không cần Node).
+- Dữ liệu: macOS `~/Library/Application Support/ShortPilot`, Windows `%APPDATA%\ShortPilot`. Mỗi video là một thư mục trong `projects/`.
+
+```
+cargo install tauri-cli --version '^2'
+desktop/dev.sh               # chế độ phát triển, sửa UI là tự tải lại
+desktop/install-local.sh     # build và cài vào /Applications (macOS)
+cd desktop/src-tauri && cargo tauri build   # macOS → .app + .dmg ; Windows → .msi + .exe
+```
+
+Build tự động: GitHub → Actions → **Build desktop app** → Run workflow (hoặc đẩy tag `v*`).
+
+Kiểm thử nhanh một màn hình: `SHORTPILOT_SCREEN=settings|projects|log|project:<id> ./target/debug/shortpilot-desktop`.
+
+## Bản dòng lệnh
+
+```
+shortpilot templates                         # danh sách thể loại
+shortpilot new "Docker là gì?" --template it_explain --seconds 45 --render
+shortpilot from-json kichban.json --render   # dựng từ kịch bản viết tay, không cần AI
+shortpilot render <id>                       # dựng lại sau khi sửa
+shortpilot voices vi                         # giọng Edge TTS
+shortpilot say "Xin chào" --out thu.mp3      # nghe thử giọng
+shortpilot check                             # kiểm tra AI, giọng đọc, ffmpeg, Pexels
+```
+
+## Ghi chú kỹ thuật
+
+- **Edge TTS** viết lại bằng Rust (token `Sec-MS-GEC` v2, port thuật toán từ edge-tts 7.4). Máy chủ chỉ cho khoảng
+  4 lần đọc liên tiếp mỗi IP rồi ngắt kết nối, nên app **đọc cả kịch bản trong 1 lần gọi** rồi dùng mốc thời gian
+  từng câu để cắt cảnh và chia mốc từng chữ cho phụ đề. Giọng đọc được cache theo nội dung, sửa hình không phải đọc lại.
+- Hình cảnh và phụ đề vẽ bằng SVG → PNG (resvg), ghép bằng concat demuxer của ffmpeg, nên **không cần ffmpeg có libass**
+  (bản Homebrew mới đã bỏ libass). Font: thả font riêng (ví dụ Be Vietnam Pro) vào `<thư mục dữ liệu>/fonts`.
+- Vùng an toàn 9:16: nội dung chính ở y 260–1130, phụ đề ở y 1170–1530, tránh thanh tab phía trên và caption/nút phía dưới.
+- Mã hoá: VideoToolbox (Mac) / NVENC (Windows có GPU NVIDIA) nếu có, không thì libx264.
+
+## Lưu ý khi đăng
+
+- YouTube, Facebook, TikTok đều hạn chế kiếm tiền với nội dung làm hàng loạt, lặp lại. Luôn đọc lại và sửa kịch bản,
+  thêm góc nhìn riêng.
+- Bật nhãn "Nội dung do AI tạo" khi dùng hình người hoặc cảnh trông như thật.
+- Chỉ dùng nhạc miễn phí bản quyền. Không reup phim có bản quyền.
+
+## Lộ trình
+
+1. **MVP (xong)**: thể loại IT, kịch bản AI, Edge TTS, cảnh code/terminal/bullets, Pexels, phụ đề karaoke, app desktop.
+2. Affiliate: ảnh/video sản phẩm, link tiếp thị, nhãn quảng cáo; thư viện template.
+3. Ảnh/video AI (ComfyUI, Veo/Kling), drama nhiều cảnh giữ khuôn mặt nhân vật.
+4. Đăng tự động (YouTube Data API, TikTok Content Posting API, Facebook Reels), lên lịch, kéo số liệu về.

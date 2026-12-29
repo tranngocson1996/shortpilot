@@ -35,15 +35,24 @@ pub struct Speech {
 }
 
 fn sec_ms_gec() -> String {
-    crate::edge_drm::token(chrono::Utc::now().timestamp() + SKEW.load(Ordering::Relaxed), TOKEN)
+    crate::edge_drm::token(
+        chrono::Utc::now().timestamp() + SKEW.load(Ordering::Relaxed),
+        TOKEN,
+    )
 }
 
 fn js_date() -> String {
-    chrono::Utc::now().format("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)").to_string()
+    chrono::Utc::now()
+        .format("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)")
+        .to_string()
 }
 
 fn xml_esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 /// "vi-VN-HoaiMyNeural" → "Microsoft Server Speech Text to Speech Voice (vi-VN, HoaiMyNeural)"
@@ -52,7 +61,10 @@ fn full_voice_name(v: &str) -> String {
     if v.starts_with("Microsoft") || parts.len() < 3 {
         return v.to_string();
     }
-    format!("Microsoft Server Speech Text to Speech Voice ({}-{}, {})", parts[0], parts[1], parts[2])
+    format!(
+        "Microsoft Server Speech Text to Speech Voice ({}-{}, {})",
+        parts[0], parts[1], parts[2]
+    )
 }
 
 fn ua() -> String {
@@ -83,7 +95,10 @@ fn chunks(text: &str, max: usize) -> Vec<String> {
     if !cur.trim().is_empty() {
         out.push(cur);
     }
-    out.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    out.into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 /// Đọc văn bản thành mp3 + mốc thời gian từng câu và từng từ.
@@ -98,7 +113,11 @@ pub async fn speak(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<S
         for attempt in 0..6 {
             match speak_once(&part, voice, rate, pitch).await {
                 Ok((audio, ss)) => {
-                    sentences.extend(ss.into_iter().map(|w| Word { text: w.text, start: w.start + offset, end: w.end + offset }));
+                    sentences.extend(ss.into_iter().map(|w| Word {
+                        text: w.text,
+                        start: w.start + offset,
+                        end: w.end + offset,
+                    }));
                     mp3.extend(audio);
                     done = true;
                     break;
@@ -115,11 +134,19 @@ pub async fn speak(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<S
         }
     }
     let duration = mp3.len() as f64 / BYTES_PER_SEC;
-    let mut words: Vec<Word> = sentences.iter().flat_map(|s| spread(&s.text, s.start, s.end)).collect();
+    let mut words: Vec<Word> = sentences
+        .iter()
+        .flat_map(|s| spread(&s.text, s.start, s.end))
+        .collect();
     if words.is_empty() {
         words = estimate_words(text, duration);
     }
-    Ok(Speech { mp3, words, sentences, duration })
+    Ok(Speech {
+        mp3,
+        words,
+        sentences,
+        duration,
+    })
 }
 
 /// Chia khoảng [start, end] cho các từ trong `text` theo độ dài từng từ
@@ -133,7 +160,13 @@ pub fn spread(text: &str, start: f64, end: f64) -> Vec<Word> {
     ws.iter()
         .map(|w| {
             let d = (end - start) * (w.chars().count() + 2) as f64 / total as f64;
-            let word = Word { text: w.trim_matches(|c: char| c.is_ascii_punctuation() || "…“”‘’".contains(c)).to_string(), start: t, end: t + d };
+            let word = Word {
+                text: w
+                    .trim_matches(|c: char| c.is_ascii_punctuation() || "…“”‘’".contains(c))
+                    .to_string(),
+                start: t,
+                end: t + d,
+            };
             t += d;
             word
         })
@@ -146,7 +179,12 @@ pub fn estimate_words(text: &str, duration: f64) -> Vec<Word> {
     spread(text, duration * 0.03, duration * 0.97)
 }
 
-async fn speak_once(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<(Vec<u8>, Vec<Word>)> {
+async fn speak_once(
+    text: &str,
+    voice: &str,
+    rate: &str,
+    pitch: &str,
+) -> Result<(Vec<u8>, Vec<Word>)> {
     let conn_id = uuid::Uuid::new_v4().simple().to_string();
     let url = format!(
         "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken={TOKEN}&ConnectionId={conn_id}&Sec-MS-GEC={}&Sec-MS-GEC-Version=2-{CHROMIUM}",
@@ -156,20 +194,39 @@ async fn speak_once(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<
     let h = req.headers_mut();
     h.insert("Pragma", HeaderValue::from_static("no-cache"));
     h.insert("Cache-Control", HeaderValue::from_static("no-cache"));
-    h.insert("Origin", HeaderValue::from_static("chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"));
-    h.insert("Accept-Encoding", HeaderValue::from_static("gzip, deflate, br, zstd"));
-    h.insert("Accept-Language", HeaderValue::from_static("en-US,en;q=0.9"));
+    h.insert(
+        "Origin",
+        HeaderValue::from_static("chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"),
+    );
+    h.insert(
+        "Accept-Encoding",
+        HeaderValue::from_static("gzip, deflate, br, zstd"),
+    );
+    h.insert(
+        "Accept-Language",
+        HeaderValue::from_static("en-US,en;q=0.9"),
+    );
     h.insert("User-Agent", HeaderValue::from_str(&ua())?);
-    let muid: String = (0..16).map(|_| format!("{:02X}", rand::random::<u8>())).collect();
+    let muid: String = (0..16)
+        .map(|_| format!("{:02X}", rand::random::<u8>()))
+        .collect();
     h.insert("Cookie", HeaderValue::from_str(&format!("muid={muid};"))?);
 
-    let (mut ws, _) = match tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(req)).await {
+    let (mut ws, _) = match tokio::time::timeout(
+        Duration::from_secs(20),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    {
         Err(_) => bail!("kết nối Edge TTS quá lâu"),
         Ok(Err(tokio_tungstenite::tungstenite::Error::Http(resp))) => {
             // 403 thường do giờ máy lệch → lấy giờ máy chủ để chỉnh rồi thử lại
             if let Some(date) = resp.headers().get("date").and_then(|d| d.to_str().ok()) {
                 if let Ok(server) = chrono::DateTime::parse_from_rfc2822(date) {
-                    SKEW.store(server.timestamp() - chrono::Utc::now().timestamp(), Ordering::Relaxed);
+                    SKEW.store(
+                        server.timestamp() - chrono::Utc::now().timestamp(),
+                        Ordering::Relaxed,
+                    );
                 }
             }
             bail!("Edge TTS từ chối kết nối: HTTP {}", resp.status());
@@ -201,9 +258,21 @@ async fn speak_once(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<
     let mut audio = vec![];
     let mut words = vec![];
     loop {
-        let next = tokio::time::timeout(Duration::from_secs(30), ws.next()).await.map_err(|_| anyhow!("Edge TTS không trả lời"))?;
+        let next = tokio::time::timeout(Duration::from_secs(30), ws.next())
+            .await
+            .map_err(|_| anyhow!("Edge TTS không trả lời"))?;
         let Some(msg) = next else { break };
-        let msg = match msg { Ok(m) => m, Err(e) => { tracing::debug!("Edge TTS: lỗi sau {} byte âm thanh, {} từ", audio.len(), words.len()); return Err(e.into()); } };
+        let msg = match msg {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::debug!(
+                    "Edge TTS: lỗi sau {} byte âm thanh, {} từ",
+                    audio.len(),
+                    words.len()
+                );
+                return Err(e.into());
+            }
+        };
         match msg {
             Message::Text(t) => {
                 let t = t.as_str();
@@ -220,7 +289,11 @@ async fn speak_once(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<
                             let dur = m["Data"]["Duration"].as_f64().unwrap_or(0.0) / 1e7;
                             let txt = m["Data"]["text"]["Text"].as_str().unwrap_or("").to_string();
                             if !txt.trim().is_empty() {
-                                words.push(Word { text: txt, start: off, end: off + dur });
+                                words.push(Word {
+                                    text: txt,
+                                    start: off,
+                                    end: off + dur,
+                                });
                             }
                         }
                     }
@@ -245,7 +318,10 @@ async fn speak_once(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<
     }
     // đóng đúng chuẩn: gửi Close rồi chờ máy chủ đóng lại (đóng ngang hay bị chặn ở lần gọi sau)
     let _ = ws.close(None).await;
-    let _ = tokio::time::timeout(Duration::from_secs(3), async { while let Some(Ok(_)) = ws.next().await {} }).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
     if audio.is_empty() {
         bail!("Edge TTS không trả âm thanh (kiểm tra tên giọng)");
     }
@@ -266,11 +342,25 @@ pub async fn voices(http: &reqwest::Client, locale_prefix: &str) -> Result<Vec<V
         "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken={TOKEN}&Sec-MS-GEC={}&Sec-MS-GEC-Version=2-{CHROMIUM}",
         sec_ms_gec()
     );
-    let v: Value = http.get(url).header("User-Agent", ua()).timeout(Duration::from_secs(20)).send().await?.error_for_status()?.json().await?;
+    let v: Value = http
+        .get(url)
+        .header("User-Agent", ua())
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     Ok(v.as_array()
         .into_iter()
         .flatten()
-        .filter(|x| x["Locale"].as_str().unwrap_or("").to_lowercase().starts_with(&locale_prefix.to_lowercase()))
+        .filter(|x| {
+            x["Locale"]
+                .as_str()
+                .unwrap_or("")
+                .to_lowercase()
+                .starts_with(&locale_prefix.to_lowercase())
+        })
         .map(|x| VoiceInfo {
             id: x["ShortName"].as_str().unwrap_or("").into(),
             name: x["FriendlyName"].as_str().unwrap_or("").into(),
@@ -286,7 +376,10 @@ mod tests {
 
     #[test]
     fn voice_name_and_chunks() {
-        assert_eq!(full_voice_name("vi-VN-HoaiMyNeural"), "Microsoft Server Speech Text to Speech Voice (vi-VN, HoaiMyNeural)");
+        assert_eq!(
+            full_voice_name("vi-VN-HoaiMyNeural"),
+            "Microsoft Server Speech Text to Speech Voice (vi-VN, HoaiMyNeural)"
+        );
         let c = chunks("Câu một. Câu hai! Câu ba?", 12);
         assert_eq!(c, vec!["Câu một.", "Câu hai!", "Câu ba?"]);
         assert_eq!(sec_ms_gec().len(), 81);

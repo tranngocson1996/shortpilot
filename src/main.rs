@@ -28,7 +28,11 @@ enum Cmd {
         render: bool,
     },
     /// Tạo dự án từ file kịch bản JSON có sẵn (không cần AI)
-    FromJson { file: PathBuf, #[arg(long)] render: bool },
+    FromJson {
+        file: PathBuf,
+        #[arg(long)]
+        render: bool,
+    },
     /// Dựng (lại) video cho dự án
     Render { id: String },
     /// Danh sách dự án
@@ -52,14 +56,34 @@ enum Cmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).with_target(false).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_target(false)
+        .init();
     let cli = Cli::parse();
     let dir = cli.data_dir.unwrap_or_else(shortpilot::default_data_dir);
     let eng = Engine::open(&dir)?;
     match cli.cmd {
-        Cmd::New { topic, template, seconds, render } => {
-            let p = eng.new_project(&topic, &template, seconds.unwrap_or(eng.cfg.video.target_seconds)).await?;
-            println!("Dự án {}\n{}", p.id, serde_json::to_string_pretty(&p.script)?);
+        Cmd::New {
+            topic,
+            template,
+            seconds,
+            render,
+        } => {
+            let p = eng
+                .new_project(
+                    &topic,
+                    &template,
+                    seconds.unwrap_or(eng.cfg.video.target_seconds),
+                )
+                .await?;
+            println!(
+                "Dự án {}\n{}",
+                p.id,
+                serde_json::to_string_pretty(&p.script)?
+            );
             if render {
                 let p = eng.render(&p.id).await?;
                 println!("Video: {}", p.video.unwrap_or_default());
@@ -84,12 +108,27 @@ async fn main() -> Result<()> {
         }
         Cmd::List => {
             for p in Project::list(&eng.data_dir) {
-                println!("{}  [{}]  {}  {}", p.id, p.status, p.template, p.script.as_ref().map(|s| s.title.as_str()).unwrap_or(&p.topic));
+                println!(
+                    "{}  [{}]  {}  {}",
+                    p.id,
+                    p.status,
+                    p.template,
+                    p.script
+                        .as_ref()
+                        .map(|s| s.title.as_str())
+                        .unwrap_or(&p.topic)
+                );
             }
         }
         Cmd::Templates => {
             for t in script::templates() {
-                println!("{:12} {:9} {}{}", t.id, t.group, t.name, if t.ready { "" } else { " (sắp có)" });
+                println!(
+                    "{:12} {:9} {}{}",
+                    t.id,
+                    t.group,
+                    t.name,
+                    if t.ready { "" } else { " (sắp có)" }
+                );
             }
         }
         Cmd::Voices { locale } => {
@@ -101,7 +140,16 @@ async fn main() -> Result<()> {
             let v = &eng.cfg.voice;
             let sp = shortpilot::tts::speak(&text, &v.voice, &v.rate, &v.pitch).await?;
             std::fs::write(&out, &sp.mp3)?;
-            println!("{:.2}s, {} từ: {}", sp.duration, sp.words.len(), sp.words.iter().map(|w| format!("{}@{:.2}", w.text, w.start)).collect::<Vec<_>>().join(" "));
+            println!(
+                "{:.2}s, {} từ: {}",
+                sp.duration,
+                sp.words.len(),
+                sp.words
+                    .iter()
+                    .map(|w| format!("{}@{:.2}", w.text, w.start))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
         }
         Cmd::Check => {
             for (name, ok, detail) in eng.check().await {

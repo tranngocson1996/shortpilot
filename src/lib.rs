@@ -18,7 +18,9 @@ use std::time::Duration;
 
 /// macOS ~/Library/Application Support/ShortPilot · Windows %APPDATA%\ShortPilot
 pub fn default_data_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("ShortPilot")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("ShortPilot")
 }
 
 pub struct Engine {
@@ -33,9 +35,16 @@ impl Engine {
     pub fn open(data_dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
         let cfg = Config::load_or_default(&data_dir.join("config.toml"))?;
-        let http = reqwest::Client::builder().user_agent("shortpilot/0.1").connect_timeout(Duration::from_secs(15)).build()?;
+        let http = reqwest::Client::builder()
+            .user_agent("shortpilot/0.1")
+            .connect_timeout(Duration::from_secs(15))
+            .build()?;
         Ok(Self {
-            llm: llm::Llm::new(cfg.secrets.anthropic_api_key.clone(), cfg.models.use_claude, cfg.llm.clone()),
+            llm: llm::Llm::new(
+                cfg.secrets.anthropic_api_key.clone(),
+                cfg.models.use_claude,
+                cfg.llm.clone(),
+            ),
             cfg,
             data_dir: data_dir.to_path_buf(),
             http,
@@ -46,22 +55,61 @@ impl Engine {
     pub async fn check(&self) -> Vec<(String, bool, String)> {
         let mut out = vec![];
         if !self.llm.available() {
-            out.push(("AI".into(), false, "Chưa có nhà cung cấp AI nào (thêm LM Studio/Gemini/Groq hoặc key Claude)".into()));
+            out.push((
+                "AI".into(),
+                false,
+                "Chưa có nhà cung cấp AI nào (thêm LM Studio/Gemini/Groq hoặc key Claude)".into(),
+            ));
         } else {
-            let a = claude::Ask { model: &self.cfg.models.writer, system: "Trả lời đúng 1 từ.", user: "Nói: OK".into(), effort: "low", schema: None, tools: None };
+            let a = claude::Ask {
+                model: &self.cfg.models.writer,
+                system: "Trả lời đúng 1 từ.",
+                user: "Nói: OK".into(),
+                effort: "low",
+                schema: None,
+                tools: None,
+            };
             match self.llm.ask(a).await {
-                Ok(ans) => out.push(("AI".into(), true, format!("{} trả lời: {}", ans.provider, ans.text.trim().chars().take(20).collect::<String>()))),
+                Ok(ans) => out.push((
+                    "AI".into(),
+                    true,
+                    format!(
+                        "{} trả lời: {}",
+                        ans.provider,
+                        ans.text.trim().chars().take(20).collect::<String>()
+                    ),
+                )),
                 Err(e) => out.push(("AI".into(), false, format!("{e:#}"))),
             }
         }
-        match tts::speak("Xin chào", &self.cfg.voice.voice, &self.cfg.voice.rate, &self.cfg.voice.pitch).await {
-            Ok(sp) => out.push(("Giọng đọc".into(), true, format!("{} · {:.1}s · {} mốc từ", self.cfg.voice.voice, sp.duration, sp.words.len()))),
+        match tts::speak(
+            "Xin chào",
+            &self.cfg.voice.voice,
+            &self.cfg.voice.rate,
+            &self.cfg.voice.pitch,
+        )
+        .await
+        {
+            Ok(sp) => out.push((
+                "Giọng đọc".into(),
+                true,
+                format!(
+                    "{} · {:.1}s · {} mốc từ",
+                    self.cfg.voice.voice,
+                    sp.duration,
+                    sp.words.len()
+                ),
+            )),
             Err(e) => out.push(("Giọng đọc".into(), false, format!("{e:#}"))),
         }
         match ffmpeg::Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir) {
             Ok(ff) => {
                 let v = ff.version().await.unwrap_or_default();
-                out.push(("ffmpeg".into(), true, format!("{} ({})", v, ff.bin.display())));
+                out.push((
+                    "ffmpeg".into(),
+                    true,
+                    format!("{} ({})", v, ff.bin.display()),
+                ));
             }
             Err(e) => out.push(("ffmpeg".into(), false, format!("{e:#}"))),
         }
@@ -69,12 +117,26 @@ impl Engine {
         if !self.cfg.stock.enabled {
             out.push(("Video nền".into(), true, "Đang tắt, dùng nền tự tạo".into()));
         } else if key.is_empty() {
-            out.push(("Video nền".into(), false, "Chưa có Pexels API key (miễn phí tại pexels.com/api), tạm dùng nền tự tạo".into()));
+            out.push((
+                "Video nền".into(),
+                false,
+                "Chưa có Pexels API key (miễn phí tại pexels.com/api), tạm dùng nền tự tạo".into(),
+            ));
         } else {
-            let px = stock::Pexels { http: &self.http, key };
-            match px.find_video("programmer laptop", &Default::default()).await {
+            let px = stock::Pexels {
+                http: &self.http,
+                key,
+            };
+            match px
+                .find_video("programmer laptop", &Default::default())
+                .await
+            {
                 Ok(Some(_)) => out.push(("Video nền".into(), true, "Pexels kết nối tốt".into())),
-                Ok(None) => out.push(("Video nền".into(), true, "Pexels kết nối được nhưng không có kết quả thử".into())),
+                Ok(None) => out.push((
+                    "Video nền".into(),
+                    true,
+                    "Pexels kết nối được nhưng không có kết quả thử".into(),
+                )),
                 Err(e) => out.push(("Video nền".into(), false, format!("{e:#}"))),
             }
         }

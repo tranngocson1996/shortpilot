@@ -4,7 +4,8 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 fn url() -> String {
-    let base = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com".into());
+    let base =
+        std::env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com".into());
     format!("{}/v1/messages", base.trim_end_matches('/'))
 }
 
@@ -25,12 +26,22 @@ pub struct Ask<'a> {
 /// Các model này hỗ trợ `fallbacks: "default"`: nếu bộ lọc an toàn từ chối nhầm,
 /// API tự chạy lại trên model dự phòng trong cùng request.
 fn supports_fallback(model: &str) -> bool {
-    matches!(model, "claude-opus-5-5" | "claude-opus-5" | "claude-sonnet-5-5" | "claude-fable-5-2" | "claude-fable-5-1")
+    matches!(
+        model,
+        "claude-opus-5-5"
+            | "claude-opus-5"
+            | "claude-sonnet-5-5"
+            | "claude-fable-5-2"
+            | "claude-fable-5-1"
+    )
 }
 
 impl Claude {
     pub fn new(key: String) -> Self {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(600)).build().unwrap();
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(600))
+            .build()
+            .unwrap();
         Self { http, key }
     }
 
@@ -117,15 +128,26 @@ impl Claude {
                     if status.is_success() {
                         return Ok(v);
                     }
-                    last_err = format!("HTTP {status}: {}", v["error"]["message"].as_str().unwrap_or(""));
-                    let retryable = should_retry.unwrap_or(status.as_u16() == 429 || status.as_u16() == 408 || status.is_server_error());
+                    last_err = format!(
+                        "HTTP {status}: {}",
+                        v["error"]["message"].as_str().unwrap_or("")
+                    );
+                    let retryable = should_retry.unwrap_or(
+                        status.as_u16() == 429
+                            || status.as_u16() == 408
+                            || status.is_server_error(),
+                    );
                     if !retryable {
                         bail!("Claude API lỗi {last_err}");
                     }
                 }
                 Err(e) => last_err = e.to_string(),
             }
-            tracing::warn!(attempt, "Claude API lỗi tạm thời: {last_err} — thử lại sau {:?}", delay);
+            tracing::warn!(
+                attempt,
+                "Claude API lỗi tạm thời: {last_err} — thử lại sau {:?}",
+                delay
+            );
             tokio::time::sleep(delay).await;
             delay *= 2;
         }
