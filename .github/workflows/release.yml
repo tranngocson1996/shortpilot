@@ -57,4 +57,4 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
-          updaterJsonPreferNsis: true
+          updaterJsonPreferNsis: true 
