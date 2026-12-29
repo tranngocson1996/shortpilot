@@ -161,17 +161,36 @@ fn join_parts(parts: Vec<(Vec<u8>, Vec<Word>)>, text: &str) -> Speech {
     }
 }
 
-/// Đọc bằng nhà cung cấp hợp với tên giọng (Google: "vi-VN-Wavenet-D", Edge: "vi-VN-NamMinhNeural")
+/// Khoá API cho các nhà cung cấp giọng trả phí / cần key
+#[derive(Clone, Default)]
+pub struct Keys {
+    pub google: String,
+    pub eleven: String,
+}
+
+impl Keys {
+    pub fn from(cfg: &crate::config::Config) -> Self {
+        Self {
+            google: cfg.secrets.google_tts_key.clone(),
+            eleven: cfg.secrets.elevenlabs_key.clone(),
+        }
+    }
+}
+
+/// Đọc bằng nhà cung cấp hợp với tên giọng:
+/// ElevenLabs "el:<id>", Google "vi-VN-Wavenet-D" / "vi-VN-Chirp3-HD-Charon", Edge "vi-VN-NamMinhNeural"
 pub async fn speak_any(
     http: &reqwest::Client,
-    google_key: &str,
+    keys: &Keys,
     text: &str,
     voice: &str,
     rate: &str,
     pitch: &str,
 ) -> Result<Speech> {
-    if crate::google_tts::is_google_voice(voice) {
-        crate::google_tts::speak(http, google_key, text, voice, rate).await
+    if crate::eleven::is_eleven_voice(voice) {
+        crate::eleven::speak(http, &keys.eleven, text, voice, rate).await
+    } else if crate::google_tts::is_google_voice(voice) {
+        crate::google_tts::speak(http, &keys.google, text, voice, rate).await
     } else {
         speak(text, voice, rate, pitch).await
     }

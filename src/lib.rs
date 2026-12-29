@@ -2,15 +2,18 @@
 pub mod claude;
 pub mod config;
 pub mod edge_drm;
+pub mod eleven;
 pub mod ffmpeg;
 pub mod google_tts;
 pub mod icons;
+pub mod ideas;
 pub mod llm;
 pub mod pipeline;
 pub mod project;
 pub mod scene;
 pub mod script;
 pub mod sfx;
+pub mod sources;
 pub mod stick;
 pub mod stock;
 pub mod tts;
@@ -86,7 +89,9 @@ impl Engine {
                 Err(e) => out.push(("AI".into(), false, format!("{e:#}"))),
             }
         }
-        match tts::speak(
+        match tts::speak_any(
+            &self.http,
+            &tts::Keys::from(&self.cfg),
             "Xin chào",
             &self.cfg.voice.voice,
             &self.cfg.voice.rate,

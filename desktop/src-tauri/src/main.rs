@@ -204,7 +204,8 @@ fn save_script(
         return Err("Video đang dựng, chờ xong rồi sửa".into());
     }
     let cfg = Config::load_or_default(&st.cfg_path()).map_err(err)?;
-    p.script = Some(script::normalize(script, &cfg));
+    let lang = p.language.clone();
+    p.script = Some(script::normalize(script, &cfg, &lang));
     if let Some(s) = seconds {
         p.seconds = s;
     }
@@ -230,13 +231,20 @@ async fn new_project(
     template: String,
     seconds: u32,
     voice: Option<String>,
+    language: Option<String>,
 ) -> Result<Value, String> {
     let eng = st.engine()?;
     job(&st, "Viết kịch bản", async move {
-        eng.new_project(&topic, &template, seconds, voice)
-            .await
-            .map(|p| json!(p))
-            .map_err(err)
+        eng.new_project(
+            &topic,
+            &template,
+            seconds,
+            voice,
+            language.as_deref().unwrap_or("vi"),
+        )
+        .await
+        .map(|p| json!(p))
+        .map_err(err)
     })
     .await
 }
@@ -255,6 +263,42 @@ async fn render(st: State<'_, St>, id: String) -> Result<Value, String> {
     let eng = st.engine()?;
     job(&st, "Dựng video", async move {
         eng.render(&id).await.map(|p| json!(p)).map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+fn get_ideas(st: State<St>) -> Result<Value, String> {
+    Ok(json!(st.engine()?.last_ideas()))
+}
+
+#[tauri::command]
+async fn find_ideas(st: State<'_, St>, language: String, hint: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Tìm chủ đề hot", async move {
+        eng.find_ideas(&language, &hint)
+            .await
+            .map(|l| json!(l))
+            .map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn new_from_idea(
+    st: State<'_, St>,
+    idea: shortpilot::ideas::Idea,
+    template: String,
+    seconds: u32,
+    voice: Option<String>,
+    language: String,
+) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Viết kịch bản từ tin hot", async move {
+        eng.new_from_idea(&idea, &template, seconds, voice, &language)
+            .await
+            .map(|p| json!(p))
+            .map_err(err)
     })
     .await
 }
@@ -296,6 +340,13 @@ async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
             Err(e) => tracing::warn!("Không lấy được giọng Google: {e:#}"),
         }
     }
+    let ek = eng.cfg.secrets.elevenlabs_key.trim().to_string();
+    if !ek.is_empty() && locale.starts_with("vi") {
+        match shortpilot::eleven::voices(&eng.http, &ek).await {
+            Ok(vs) => out.extend(vs.into_iter().map(|v| json!({"id": v.id, "gender": v.gender, "locale": "multi", "provider": "ElevenLabs", "name": v.name}))),
+            Err(e) => tracing::warn!("Không lấy được giọng ElevenLabs: {e:#}"),
+        }
+    }
     if out.is_empty() {
         return Err("Không lấy được danh sách giọng".into());
     }
@@ -312,7 +363,7 @@ async fn preview_voice(
     let eng = st.engine()?;
     let sp = tts::speak_any(
         &eng.http,
-        &eng.cfg.secrets.google_tts_key,
+        &shortpilot::tts::Keys::from(&eng.cfg),
         &text,
         &voice,
         &rate,
@@ -399,6 +450,9 @@ fn main() {
             rewrite,
             render,
             check,
+            get_ideas,
+            find_ideas,
+            new_from_idea,
             voices,
             preview_voice,
             list_models

@@ -20,6 +20,9 @@ pub struct Config {
     pub video: VideoCfg,
     #[serde(default)]
     pub stock: StockCfg,
+    /// Nguồn tin hot để gợi ý chủ đề
+    #[serde(default)]
+    pub sources: Sources,
     #[serde(default)]
     pub tools: Tools,
     #[serde(default)]
@@ -174,6 +177,33 @@ impl Default for StockCfg {
     }
 }
 
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Sources {
+    /// Mã quốc gia Google Trends ("VN", "US"…); trống = tắt
+    pub google_trends_geo: String,
+    pub rss: Vec<String>,
+    /// Số tin top Hacker News (0 = tắt)
+    pub hackernews_top: usize,
+    pub github_trending: bool,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self {
+            google_trends_geo: "VN".into(),
+            rss: vec![
+                "https://vnexpress.net/rss/so-hoa.rss".into(),
+                "https://genk.vn/rss/ai.rss".into(),
+                "https://tinhte.vn/rss".into(),
+                "https://www.theverge.com/rss/index.xml".into(),
+            ],
+            hackernews_top: 15,
+            github_trending: true,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 #[serde(default)]
 pub struct Tools {
@@ -188,6 +218,8 @@ pub struct Secrets {
     pub pexels_api_key: String,
     /// Google Cloud Text-to-Speech API key (giọng Google)
     pub google_tts_key: String,
+    /// ElevenLabs API key (giọng rất tự nhiên)
+    pub elevenlabs_key: String,
 }
 
 fn d_auto() -> String {
@@ -212,6 +244,7 @@ impl Config {
         env("ANTHROPIC_API_KEY", &mut cfg.secrets.anthropic_api_key);
         env("PEXELS_API_KEY", &mut cfg.secrets.pexels_api_key);
         env("GOOGLE_TTS_KEY", &mut cfg.secrets.google_tts_key);
+        env("ELEVENLABS_API_KEY", &mut cfg.secrets.elevenlabs_key);
         Ok(cfg)
     }
 

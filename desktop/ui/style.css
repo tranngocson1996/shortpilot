@@ -144,3 +144,11 @@ pre.log { background: var(--surface); border: 1px solid var(--border); border-ra
 #toast.show { opacity: .95; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } * { transition: none !important; } }
 @media (max-width: 1180px) { .studio { grid-template-columns: minmax(0, 1fr) 280px; } }
+
+/* Ý tưởng hot */
+.grid-ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.idea { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.idea h3 { margin: 0; font-size: 15px; line-height: 1.35; }
+.idea .why { font-size: 12px; color: var(--muted); }
+.idea .src { font-size: 12px; }
+.idea .acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: auto; }

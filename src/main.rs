@@ -29,6 +29,9 @@ enum Cmd {
         /// Giọng đọc, ví dụ vi-VN-HoaiMyNeural (mặc định theo thể loại)
         #[arg(long)]
         voice: Option<String>,
+        /// Ngôn ngữ: vi | en
+        #[arg(long, default_value = "vi")]
+        lang: String,
     },
     /// Tạo dự án từ file kịch bản JSON có sẵn (không cần AI)
     FromJson {
@@ -55,6 +58,14 @@ enum Cmd {
         #[arg(long, default_value = "say.mp3")]
         out: PathBuf,
     },
+    /// Gợi ý chủ đề từ tin hot (Google Trends, báo, Hacker News, GitHub)
+    Ideas {
+        #[arg(long, default_value = "vi")]
+        lang: String,
+        /// Ưu tiên chủ đề, ví dụ "AI"
+        #[arg(long, default_value = "")]
+        hint: String,
+    },
     /// Kiểm tra AI, giọng đọc, ffmpeg, Pexels
     Check,
 }
@@ -77,6 +88,7 @@ async fn main() -> Result<()> {
             seconds,
             render,
             voice,
+            lang,
         } => {
             let p = eng
                 .new_project(
@@ -84,6 +96,7 @@ async fn main() -> Result<()> {
                     &template,
                     seconds.unwrap_or(eng.cfg.video.target_seconds),
                     voice,
+                    &lang,
                 )
                 .await?;
             println!(
@@ -103,7 +116,7 @@ async fn main() -> Result<()> {
         } => {
             let sc: script::Script = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
             let mut p = Project::new(&sc.title, &template, eng.cfg.video.target_seconds);
-            p.script = Some(script::normalize(sc, &eng.cfg));
+            p.script = Some(script::normalize(sc, &eng.cfg, "vi"));
             p.status = "ready".into();
             p.provider = "file".into();
             p.voice = script::template("it_explain")
@@ -154,7 +167,7 @@ async fn main() -> Result<()> {
             let v = &eng.cfg.voice;
             let sp = shortpilot::tts::speak_any(
                 &eng.http,
-                &eng.cfg.secrets.google_tts_key,
+                &shortpilot::tts::Keys::from(&eng.cfg),
                 &text,
                 &v.voice,
                 &v.rate,
@@ -172,6 +185,15 @@ async fn main() -> Result<()> {
                     .collect::<Vec<_>>()
                     .join(" ")
             );
+        }
+        Cmd::Ideas { lang, hint } => {
+            let l = eng.find_ideas(&lang, &hint).await?;
+            for (i, x) in l.ideas.iter().enumerate() {
+                println!(
+                    "{i}. [{}] {}\n   Góc kể: {}\n   Vì sao hot: {}\n   Nguồn: {}\n",
+                    x.template, x.title, x.angle, x.why, x.source_title
+                );
+            }
         }
         Cmd::Check => {
             for (name, ok, detail) in eng.check().await {

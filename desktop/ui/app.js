@@ -33,7 +33,12 @@ function actorsHtml(sc) {
     .join("");
 }
 const voiceLabel = (id) => (VOICES || []).find((v) => v[0] === id)?.[1] || id;
-const voiceOptions = (sel) => (VOICES || [[sel, sel]]).map(([id, l]) => `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
+// lọc giọng theo ngôn ngữ video (giọng ElevenLabs đọc được nhiều thứ tiếng)
+const voiceOptions = (sel, lang) => {
+  const list = (VOICES || [[sel, sel, "vi"]]).filter(([id, , loc]) => !lang || id === sel || loc === "multi" || (loc || "").toLowerCase().startsWith(lang));
+  return list.map(([id, l]) => `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
+};
+const EN_VOICE = "en-US-AndrewMultilingualNeural";
 const STATUS = {
   draft: ["Nháp", "neutral"],
   ready: ["Có kịch bản", "info"],
@@ -70,6 +75,7 @@ function go(page) {
   $$("nav.sidebar button[data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "p-" + page));
   if (page === "projects") loadProjects();
+  if (page === "ideas") loadIdeas();
   if (page === "settings") renderSettings();
   if (page === "log") pollLogs();
 }
@@ -104,16 +110,18 @@ function renderTemplates() {
     const t = TEMPLATES.find((t) => t.id === $("#tpl").value);
     $("#tpl-desc").textContent = t?.description || "";
     // mỗi thể loại có giọng hợp sẵn (IT: giọng nam), người dùng vẫn đổi được
-    $("#voice").innerHTML = voiceOptions(t?.voice || CFG.voice.voice);
+    const lang = $("#lang").value;
+    $("#voice").innerHTML = voiceOptions(lang === "en" ? EN_VOICE : t?.voice || CFG.voice.voice, lang);
   };
   $("#tpl").onchange = desc;
+  $("#lang").onchange = desc;
   desc();
 }
 
 $("#btn-write").onclick = async () => {
   const topic = $("#topic").value.trim();
   if (!topic) return toast("Nhập chủ đề trước đã");
-  const p = await call("new_project", { topic, template: $("#tpl").value, seconds: +$("#secs").value, voice: $("#voice").value });
+  const p = await call("new_project", { topic, template: $("#tpl").value, seconds: +$("#secs").value, voice: $("#voice").value, language: $("#lang").value });
   await openProject(p.id);
   toast(`Kịch bản xong (${p.provider}). Sửa nếu cần rồi bấm "Dựng video".`);
 };
@@ -174,11 +182,11 @@ function renderEditor() {
   $("#editor").style.display = "";
   $("#editor").innerHTML = `
     <div class="card">
-      <div class="row between"><h3 style="margin:0">Kịch bản</h3><div class="row">${tag(p.status)}<span class="muted small">${esc(tpl?.name || p.template)} · ${p.provider ? "AI: " + esc(p.provider) : ""}</span></div></div>
+      <div class="row between"><h3 style="margin:0">Kịch bản</h3><div class="row">${tag(p.status)}<span class="muted small">${esc(tpl?.name || p.template)} · ${p.language === "en" ? "English" : "Tiếng Việt"} · ${p.provider ? "AI: " + esc(p.provider) : ""}</span></div></div>
       <div class="muted small" style="margin:6px 0 10px">Chủ đề: ${esc(p.topic)}</div>
       <label class="small muted" style="font-weight:600">Tiêu đề video</label>
       <input type="text" id="ed-title" value="${esc(s.title)}">
-      <div class="row" style="margin-top:10px"><label class="inline small">Giọng đọc <select id="ed-voice">${voiceOptions(p.voice || CFG.voice.voice)}</select></label><button class="btn icon" id="ed-voice-play" aria-label="Nghe thử giọng">▶ Nghe thử</button></div>
+      <div class="row" style="margin-top:10px"><label class="inline small">Giọng đọc <select id="ed-voice">${voiceOptions(p.voice || CFG.voice.voice, p.language || "vi")}</select></label><button class="btn icon" id="ed-voice-play" aria-label="Nghe thử giọng">▶ Nghe thử</button></div>
       <div class="muted small" style="margin-top:8px">${s.scenes.length} cảnh · ${words} từ · khoảng ${Math.round(words / 3)} giây</div>
     </div>
     <div id="scenes">${s.scenes.map((sc, i) => sceneHtml(sc, i, s.scenes.length)).join("")}</div>
@@ -313,6 +321,61 @@ function renderSide() {
   $("#sd-dir") && ($("#sd-dir").onclick = () => T.opener.revealItemInDir(p.video));
 }
 
+// ---------------- Ý tưởng hot ----------------
+let IDEAS = null;
+function tplOptions(sel) {
+  return TEMPLATES.filter((t) => t.ready).map((t) => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.group)} · ${esc(t.name)}</option>`).join("");
+}
+function renderIdeas() {
+  const l = IDEAS;
+  if (!l || !l.ideas?.length) {
+    $("#id-list").innerHTML = `<div class="muted">Bấm "Tìm chủ đề hot" để AI gợi ý. Thường mất 1–2 phút.</div>`;
+    $("#id-meta").textContent = "";
+    return;
+  }
+  $("#id-meta").textContent = `Cập nhật lúc ${(l.created || "").slice(0, 16).replace("T", " ")} · ${l.ideas.length} chủ đề`;
+  $("#id-list").innerHTML = l.ideas
+    .map(
+      (x, i) => `<div class="idea" data-i="${i}">
+      <h3>${esc(x.title)}</h3>
+      <div>${esc(x.angle)}</div>
+      <div class="why">🔥 ${esc(x.why)}</div>
+      <div class="src muted">Nguồn: ${x.source_url ? `<a href="#" data-url="${esc(x.source_url)}">${esc(x.source_title)}</a>` : esc(x.source_title)}</div>
+      <div class="acts"><select data-f="tpl">${tplOptions(x.template)}</select>
+        <select data-f="secs"><option value="30">30s</option><option value="45" selected>45s</option><option value="60">60s</option></select>
+        <span style="flex:1"></span><button class="btn primary" data-act="make">Làm video</button></div>
+    </div>`
+    )
+    .join("");
+}
+async function loadIdeas() {
+  if (!IDEAS) IDEAS = await call("get_ideas");
+  if (IDEAS?.language) $("#id-lang").value = IDEAS.language;
+  renderIdeas();
+}
+$("#id-find").onclick = async () => {
+  IDEAS = await call("find_ideas", { language: $("#id-lang").value, hint: $("#id-hint").value }, (l) => `Có ${l.ideas.length} chủ đề`);
+  renderIdeas();
+};
+$("#id-list").onclick = async (e) => {
+  const link = e.target.closest("[data-url]");
+  if (link) {
+    e.preventDefault();
+    return T.opener.openUrl(link.dataset.url);
+  }
+  const b = e.target.closest('[data-act="make"]');
+  if (!b) return;
+  const card = b.closest(".idea");
+  const idea = IDEAS.ideas[+card.dataset.i];
+  const template = $('[data-f="tpl"]', card).value;
+  const lang = IDEAS.language || "vi";
+  const t = TEMPLATES.find((x) => x.id === template);
+  const voice = lang === "en" ? EN_VOICE : t?.voice || CFG.voice.voice;
+  const p = await call("new_from_idea", { idea, template, seconds: +$('[data-f="secs"]', card).value, voice, language: lang });
+  await openProject(p.id);
+  toast("Kịch bản xong. Sửa nếu cần rồi bấm \"Dựng video\".");
+};
+
 // ---------------- Dự án ----------------
 async function loadProjects() {
   const list = await call("list_projects");
@@ -443,6 +506,7 @@ async function renderSettings() {
     <h2>Giọng đọc</h2><div class="card">
       ${field("Giọng mặc định", "voice.voice", "select", { options: (VOICES || [[c.voice.voice, c.voice.voice]]).map((v) => v), after: ` <button class="btn" id="v-more">Giọng ngôn ngữ khác…</button>` })}
       ${field("Google TTS API key", "secrets.google_tts_key", "password", { help: "Tuỳ chọn. Thêm nhiều giọng nam/nữ tiếng Việt ổn định (Wavenet, Neural2), miễn phí 1 triệu ký tự/tháng. Google Cloud Console → bật Text-to-Speech API → Credentials → API key. Nhập xong bấm “Tải lại danh sách giọng”.", after: ` <button class="btn" id="v-reload" style="margin-top:6px">Tải lại danh sách giọng</button>` })}
+      ${field("ElevenLabs API key", "secrets.elevenlabs_key", "password", { help: "Tuỳ chọn. Giọng tự nhiên nhất (tiếng Việt và tiếng Anh), gói free ~10.000 ký tự/tháng (khoảng 10 video). elevenlabs.io → Profile → API Keys." })}
       ${field("Tốc độ", "voice.rate", "range", { min: -30, max: 40, step: 5, fmt: (v) => v })}
       <div class="field"><label>Nghe thử</label><div class="row"><input type="text" id="v-text" value="Xin chào, đây là giọng đọc cho video của bạn."><button class="btn" id="v-play">▶ Nghe</button></div></div>
     </div>
@@ -465,6 +529,12 @@ async function renderSettings() {
       ${field("Ưu tiên video (thay vì ảnh)", "stock.prefer_video", "checkbox")}
       ${field("Pexels API key", "secrets.pexels_api_key", "password", { help: "Miễn phí tại pexels.com/api. Không có thì dùng nền tự tạo." })}
     </div>
+    <h2>Nguồn tin hot</h2><div class="card">
+      ${field("Google Trends quốc gia", "sources.google_trends_geo", "text", { placeholder: "VN", help: "Mã quốc gia: VN, US, JP… Trống = tắt" })}
+      <div class="field"><label>RSS (mỗi dòng 1 link)</label><div><textarea rows="4" id="src-rss">${esc((CFG.sources?.rss || []).join("\n"))}</textarea></div></div>
+      ${field("Số tin Hacker News", "sources.hackernews_top", "number", { min: 0, max: 50 })}
+      ${field("GitHub Trending", "sources.github_trending", "checkbox")}
+    </div>
     <h2>Công cụ</h2><div class="card">
       ${field("ffmpeg", "tools.ffmpeg", "text", { placeholder: FFMPEG ? "Tự tìm: " + FFMPEG : "Chưa tìm thấy", help: FFMPEG ? "Đang dùng: " + esc(FFMPEG) : "Cài ffmpeg: macOS <code>brew install ffmpeg</code> · Windows <code>winget install Gyan.FFmpeg</code>" })}
       <div class="field"><label>Thư mục dữ liệu</label><div class="row"><span class="small muted ellipsis">${esc(DATA_DIR)}</span><button class="btn" id="open-data">Mở</button></div></div>
@@ -474,20 +544,22 @@ async function renderSettings() {
   if (!VOICES) loadVoices("vi");
 }
 
-async function loadVoices(locale) {
+async function loadVoices() {
   try {
-    const vs = await invoke("voices", { locale });
+    const lists = await Promise.all(["vi", "en-US"].map((l) => invoke("voices", { locale: l }).catch(() => [])));
+    const seen = new Set();
+    const vs = lists.flat().filter((v) => !seen.has(v.id) && seen.add(v.id));
     // nam trước (IT hợp giọng nam), rồi nữ; ghi rõ nhà cung cấp
     vs.sort((a, b) => (a.gender === b.gender ? 0 : a.gender === "Male" ? -1 : 1) || a.provider.localeCompare(b.provider));
     VOICES = vs.map((v) => {
-      const name = v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
-      const prov = v.provider === "Edge" ? "Edge, miễn phí" : "Google";
-      return [v.id, `${name} — ${v.gender === "Female" ? "nữ" : "nam"} (${prov}${locale === "vi" ? "" : ", " + v.locale})`];
+      const name = v.name && v.provider === "ElevenLabs" ? v.name : v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
+      const prov = { Edge: "Edge, miễn phí", Google: "Google", ElevenLabs: "ElevenLabs" }[v.provider] || v.provider;
+      return [v.id, `${name} — ${v.gender === "Female" ? "nữ" : "nam"} (${prov})`, v.locale];
     });
-    if (!VOICES.some((v) => v[0] === CFG.voice.voice)) VOICES.unshift([CFG.voice.voice, CFG.voice.voice]);
+    if (!VOICES.length) throw new Error("rỗng");
     if ($("#p-settings").classList.contains("active")) renderSettings();
   } catch (e) {
-    VOICES = [[CFG.voice.voice, CFG.voice.voice]];
+    VOICES = [[CFG.voice.voice, CFG.voice.voice, "vi"]];
   }
 }
 
@@ -540,13 +612,13 @@ function bindSettings() {
   $("#v-reload").onclick = async () => {
     await call("save_settings", { config: CFG });
     VOICES = null;
-    await loadVoices("vi");
+    await loadVoices();
     renderTemplates();
     toast(`Có ${VOICES.length} giọng`);
   };
   $("#v-more").onclick = () => {
     const loc = prompt("Mã ngôn ngữ (vd: en, ja, ko, zh, th)", "en");
-    if (loc) loadVoices(loc);
+    if (loc) invoke("voices", { locale: loc }).then((vs) => { VOICES = VOICES.concat(vs.map((v) => [v.id, `${v.id} — ${v.gender === "Female" ? "nữ" : "nam"} (${v.provider})`, v.locale])); renderSettings(); });
   };
   $("#m-file").onclick = async () => {
     const f = await T.dialog.open({ multiple: false, filters: [{ name: "Nhạc", extensions: ["mp3", "m4a", "wav", "aac", "ogg"] }] });
@@ -565,6 +637,11 @@ function bindSettings() {
     }
   };
   $("#open-data").onclick = () => T.opener.openPath(DATA_DIR);
+  $("#src-rss").oninput = (e) => {
+    e.stopPropagation();
+    CFG.sources.rss = e.target.value.split("\n").map((x) => x.trim()).filter(Boolean);
+    saveCfg();
+  };
   $("#btn-check").onclick = async () => {
     $("#check-out").innerHTML = `<span class="muted">Đang kiểm tra…</span>`;
     const r = await call("check");

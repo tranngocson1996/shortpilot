@@ -23,6 +23,9 @@ pub struct Project {
     /// Giọng đọc riêng của video (trống = theo Cài đặt)
     #[serde(default)]
     pub voice: Option<String>,
+    /// Ngôn ngữ video: "vi" | "en"
+    #[serde(default = "d_vi")]
+    pub language: String,
     /// đường dẫn video đã xuất
     #[serde(default)]
     pub video: Option<String>,
@@ -30,6 +33,10 @@ pub struct Project {
     pub duration: f64,
     #[serde(default)]
     pub error: Option<String>,
+}
+
+fn d_vi() -> String {
+    "vi".into()
 }
 
 pub fn projects_dir(data_dir: &Path) -> PathBuf {
@@ -52,6 +59,7 @@ impl Project {
             template: template.to_string(),
             seconds,
             status: "draft".into(),
+            language: "vi".into(),
             ..Default::default()
         }
     }

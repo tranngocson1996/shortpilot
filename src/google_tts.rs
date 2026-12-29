@@ -130,6 +130,103 @@ async fn synth(
 }
 
 /// Đọc văn bản (chia đoạn ≤ ~4000 byte vì giới hạn 5000 byte mỗi lần gọi), ghép WAV
+/// Giọng Chirp 3 HD (gần giọng người thật) không hỗ trợ <mark> → đọc từng câu rồi ghép
+async fn synth_plain(
+    http: &reqwest::Client,
+    key: &str,
+    voice: &str,
+    rate: &str,
+    text: &str,
+) -> Result<Vec<u8>> {
+    let lang: String = voice.split('-').take(2).collect::<Vec<_>>().join("-");
+    let mut with_rate = true;
+    for _ in 0..3 {
+        let mut audio = json!({"audioEncoding": "LINEAR16", "sampleRateHertz": SR});
+        if with_rate {
+            audio["speakingRate"] = json!(speaking_rate(rate));
+        }
+        let body = json!({"input": {"text": text}, "voice": {"languageCode": lang, "name": voice}, "audioConfig": audio});
+        let resp = http
+            .post("https://texttospeech.googleapis.com/v1/text:synthesize")
+            .query(&[("key", key)])
+            .json(&body)
+            .timeout(Duration::from_secs(90))
+            .send()
+            .await?;
+        let status = resp.status();
+        let v: Value = resp.json().await.unwrap_or(Value::Null);
+        if status.is_success() {
+            let b64 = v["audioContent"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Google TTS không trả âm thanh"))?;
+            return Ok(base64::engine::general_purpose::STANDARD.decode(b64)?);
+        }
+        let msg = v["error"]["message"].as_str().unwrap_or("").to_string();
+        if with_rate && msg.to_lowercase().contains("rate") {
+            with_rate = false;
+            continue;
+        }
+        if status.as_u16() == 429 || status.is_server_error() {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            continue;
+        }
+        bail!("Google TTS HTTP {status}: {msg}");
+    }
+    bail!("Google TTS lỗi nhiều lần")
+}
+
+async fn speak_chirp(
+    http: &reqwest::Client,
+    key: &str,
+    text: &str,
+    voice: &str,
+    rate: &str,
+) -> Result<Speech> {
+    use futures::StreamExt;
+    let sents = sentences(text);
+    // đọc song song tối đa 4 câu, giữ đúng thứ tự
+    type Fut = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>>> + Send>>;
+    let futs: Vec<Fut> = sents
+        .iter()
+        .map(|s| {
+            let (http, key, voice, rate, s) = (
+                http.clone(),
+                key.to_string(),
+                voice.to_string(),
+                rate.to_string(),
+                s.clone(),
+            );
+            Box::pin(async move { synth_plain(&http, &key, &voice, &rate, &s).await }) as Fut
+        })
+        .collect();
+    let results: Vec<Result<Vec<u8>>> = futures::stream::iter(futs).buffered(4).collect().await;
+    let mut pcm: Vec<u8> = vec![];
+    let mut words_s: Vec<Word> = vec![];
+    for (s, r) in sents.iter().zip(results) {
+        let wav = r?;
+        let start = pcm.len() as f64 / (2.0 * SR as f64);
+        pcm.extend_from_slice(wav.get(44..).unwrap_or(&[]));
+        let end = pcm.len() as f64 / (2.0 * SR as f64);
+        words_s.push(Word {
+            text: s.clone(),
+            start: start + 0.05,
+            end: (end - 0.05).max(start + 0.1),
+        });
+    }
+    let duration = pcm.len() as f64 / (2.0 * SR as f64);
+    let words = words_s
+        .iter()
+        .flat_map(|s| crate::tts::spread(&s.text, s.start, s.end))
+        .collect();
+    Ok(Speech {
+        audio: wav_bytes(&pcm, SR),
+        ext: "wav",
+        words,
+        sentences: words_s,
+        duration,
+    })
+}
+
 pub async fn speak(
     http: &reqwest::Client,
     key: &str,
@@ -139,6 +236,9 @@ pub async fn speak(
 ) -> Result<Speech> {
     if key.trim().is_empty() {
         bail!("Giọng {voice} là giọng Google: cần Google TTS API key (Cài đặt → Giọng đọc)");
+    }
+    if voice.contains("Chirp") {
+        return speak_chirp(http, key, text, voice, rate).await;
     }
     let all = sentences(text);
     let mut groups: Vec<Vec<String>> = vec![vec![]];
@@ -217,7 +317,7 @@ pub async fn voices(
         .flatten()
         .filter_map(|x| {
             let name = x["name"].as_str()?.to_string();
-            let ok = ["Standard", "Wavenet", "Neural2"]
+            let ok = ["Standard", "Wavenet", "Neural2", "Chirp3-HD", "Chirp-HD"]
                 .iter()
                 .any(|k| name.contains(k));
             ok.then(|| crate::tts::VoiceInfo {

@@ -165,9 +165,31 @@ pub fn template(id: &str) -> Result<Template> {
     }
 }
 
-/// Số từ lời đọc ứng với số giây (giọng Edge tiếng Việt tốc độ +10% đọc khoảng 3 từ/giây)
-pub fn words_for(seconds: u32) -> u32 {
-    (seconds as f32 * 3.0).round() as u32
+/// Số từ lời đọc ứng với số giây (tiếng Việt ~3 từ/giây, tiếng Anh ~2.6 từ/giây)
+pub fn words_for(seconds: u32, lang: &str) -> u32 {
+    let wps = if lang == "en" { 2.6 } else { 3.0 };
+    (seconds as f32 * wps).round() as u32
+}
+
+/// Giọng nam tiếng Anh Mỹ mặc định (Edge, rất tự nhiên)
+pub const EN_MALE: &str = "en-US-AndrewMultilingualNeural";
+
+/// Giọng mặc định theo ngôn ngữ của video
+pub fn default_voice(t: &Template, lang: &str) -> String {
+    if lang == "en" {
+        EN_MALE.into()
+    } else {
+        t.voice.into()
+    }
+}
+
+/// Câu kêu gọi cuối video theo ngôn ngữ
+pub fn cta(cfg: &Config, lang: &str) -> String {
+    if lang == "en" {
+        "Follow for more tech tips every day!".into()
+    } else {
+        cfg.channel.cta.clone()
+    }
 }
 
 fn schema() -> Value {
@@ -216,13 +238,18 @@ fn schema() -> Value {
     })
 }
 
-fn system_prompt(cfg: &Config, t: &Template, seconds: u32) -> String {
+fn system_prompt(cfg: &Config, t: &Template, seconds: u32, lang: &str) -> String {
+    let language = if lang == "en" {
+        "English (US). Viết TOÀN BỘ narration, text, items, say, title, caption, hashtags bằng tiếng Anh Mỹ tự nhiên, kiểu nói của creator Mỹ trên TikTok (bỏ qua các ví dụ tiếng Việt bên dưới, chỉ học cấu trúc)"
+    } else {
+        cfg.channel.language.as_str()
+    };
     let base = include_str!("prompts/system.md")
         .replace("{channel}", &cfg.channel.name)
         .replace("{audience}", &cfg.channel.audience)
-        .replace("{language}", &cfg.channel.language)
-        .replace("{cta}", &cfg.channel.cta)
-        .replace("{words}", &words_for(seconds).to_string())
+        .replace("{language}", language)
+        .replace("{cta}", &cta(cfg, lang))
+        .replace("{words}", &words_for(seconds, lang).to_string())
         .replace("{seconds}", &seconds.to_string());
     format!("{base}\n{}", t.guide).replace("{icons}", &crate::icons::GENERIC.join(", "))
 }
@@ -235,9 +262,10 @@ pub async fn write(
     topic: &str,
     seconds: u32,
     previous: Option<(&Script, &str)>,
+    lang: &str,
 ) -> Result<(Script, String)> {
     let t = template(template_id)?;
-    let system = system_prompt(cfg, &t, seconds);
+    let system = system_prompt(cfg, &t, seconds, lang);
     let mut user = format!(
         "Chủ đề: {}\n\nViết kịch bản theo đúng schema JSON.",
         topic.trim()
@@ -261,11 +289,11 @@ pub async fn write(
         .await?;
     let script: Script = serde_json::from_value(v)
         .map_err(|e| anyhow::anyhow!("Kịch bản sai định dạng từ {provider}: {e}"))?;
-    Ok((normalize(script, cfg), provider))
+    Ok((normalize(script, cfg, lang), provider))
 }
 
 /// Sửa các lỗi nhỏ AI hay mắc: loại cảnh lạ, cảnh rỗng, hashtag thiếu #, thiếu outro
-pub fn normalize(mut s: Script, cfg: &Config) -> Script {
+pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
     s.scenes.retain(|sc| !sc.narration.trim().is_empty());
     for sc in &mut s.scenes {
         sc.kind = sc.kind.trim().to_lowercase();
@@ -329,8 +357,8 @@ pub fn normalize(mut s: Script, cfg: &Config) -> Script {
     if s.scenes.last().is_some_and(|l| l.kind != "outro") {
         s.scenes.push(Scene {
             kind: "outro".into(),
-            narration: cfg.channel.cta.clone(),
-            text: cfg.channel.cta.clone(),
+            narration: cta(cfg, lang),
+            text: cta(cfg, lang),
             ..Default::default()
         });
     }
@@ -393,7 +421,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let n = normalize(s, &Config::default());
+        let n = normalize(s, &Config::default(), "vi");
         assert_eq!(n.scenes[0].kind, "hook");
         assert_eq!(n.scenes[0].text, "Docker là gì");
         assert_eq!(n.scenes[1].kind, "stock");

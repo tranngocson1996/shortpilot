@@ -1,6 +1,6 @@
 //! Dây chuyền dựng video: kịch bản → giọng đọc → media nền → hình cảnh → phụ đề → ghép video.
 use crate::config::Config;
-use crate::ffmpeg::{concat_line, write_image_list, Ff};
+use crate::ffmpeg::{write_image_list, Ff};
 use crate::llm::Llm;
 use crate::project::Project;
 use crate::scene::{self, Look};
@@ -75,20 +75,23 @@ impl Engine {
         template: &str,
         seconds: u32,
         voice: Option<String>,
+        language: &str,
     ) -> Result<Project> {
         if topic.trim().is_empty() {
             bail!("Chưa nhập chủ đề");
         }
         let t = script::template(template)?;
         let mut p = Project::new(topic, template, seconds);
+        let lang = if language == "en" { "en" } else { "vi" };
+        p.language = lang.to_string();
         p.voice = Some(
             voice
                 .filter(|v| !v.trim().is_empty())
-                .unwrap_or_else(|| t.voice.to_string()),
+                .unwrap_or_else(|| script::default_voice(&t, lang)),
         );
         tracing::info!("Đang viết kịch bản: {}", p.topic);
         let (sc, provider) =
-            script::write(&self.llm, &self.cfg, template, topic, seconds, None).await?;
+            script::write(&self.llm, &self.cfg, template, topic, seconds, None, lang).await?;
         tracing::info!(
             "Kịch bản xong ({provider}): {} cảnh, {} từ",
             sc.scenes.len(),
@@ -113,6 +116,7 @@ impl Engine {
             &p.topic,
             p.seconds,
             Some((&old, note)),
+            &p.language,
         )
         .await?;
         p.script = Some(sc);
@@ -191,13 +195,16 @@ impl Engine {
         let (audio_path, audio_dur, sentences) = match cached {
             Some((ext, d, ss)) => (work.join(format!("voice-{key}.{ext}")), d, ss),
             None => {
-                let sp = if crate::google_tts::is_google_voice(&v.voice) {
-                    crate::google_tts::speak(
+                let sp = if crate::google_tts::is_google_voice(&v.voice)
+                    || crate::eleven::is_eleven_voice(&v.voice)
+                {
+                    tts::speak_any(
                         &self.http,
-                        &self.cfg.secrets.google_tts_key,
+                        &tts::Keys::from(&self.cfg),
                         &full,
                         &v.voice,
                         &v.rate,
+                        &v.pitch,
                     )
                     .await?
                 } else {
@@ -317,7 +324,7 @@ impl Engine {
         let mut events: Vec<(f64, Sfx)> = vec![(0.0, Sfx::Boom)];
         let bg = work.join("bg.png");
         scene::render_png(&scene::background_svg(&look), scene::W, scene::H, &bg)?;
-        let mut segs = String::from("ffconcat version 1.0\n");
+        let mut seg_files: Vec<PathBuf> = vec![];
         for (i, scn) in sc.scenes.iter().enumerate() {
             tracing::info!("Dựng cảnh {}/{n} ({})", i + 1, scn.kind);
             let d = durs[i];
@@ -326,19 +333,30 @@ impl Engine {
             write_image_list(&list, &sf.frames)?;
             let start = cuts[i];
             if i > 0 {
-                events.push(((start - 0.18).max(0.0), Sfx::Whoosh));
+                events.push(((start - 0.08).max(0.0), Sfx::Whoosh));
             }
             if scn.kind == "outro" {
                 events.push((start + 0.15, Sfx::Ding));
             }
             events.extend(sf.events.into_iter().map(|(t, e)| (start + t, e)));
             let seg = work.join(format!("seg-{i:02}.mp4"));
-            ff.run(&segment_args(&bg, media[i].as_ref(), &list, d, &seg))
-                .await?;
-            segs += &concat_line(&seg);
+            // cảnh (trừ cảnh cuối) dài thêm XF giây để chồng lên cảnh sau khi chuyển cảnh
+            let extra = if i + 1 < n { XF } else { 0.0 };
+            ff.run(&segment_args(
+                &bg,
+                media[i].as_ref(),
+                &list,
+                d + extra,
+                &seg,
+                i,
+            ))
+            .await?;
+            seg_files.push(seg);
         }
-        let segs_list = work.join("segs.txt");
-        std::fs::write(&segs_list, segs)?;
+        // ghép các cảnh bằng hiệu ứng chuyển cảnh
+        tracing::info!("Ghép chuyển cảnh");
+        let joined = work.join("joined.mp4");
+        ff.run(&join_args(&seg_files, &cuts, &joined)).await?;
 
         // 4. Giọng đọc → wav đúng độ dài video
         let voice = work.join("voice.wav");
@@ -399,7 +417,7 @@ impl Engine {
                 .then(|| look.accent.trim_start_matches('#').to_string()),
         };
         ff.run(&final_args(
-            &segs_list, &voice, &subs_list, &mix, total, &enc, &out,
+            &joined, &voice, &subs_list, &mix, total, &enc, &out,
         ))
         .await?;
 
@@ -527,8 +545,22 @@ fn segment_args(
     overlay_list: &Path,
     d: f64,
     out: &Path,
+    idx: usize,
 ) -> Vec<String> {
     let frames = (d * FPS as f64).ceil() as u32;
+    // camera chuyển động chậm, đổi kiểu theo từng cảnh: đẩy vào / lùi ra / trôi lên
+    let f = frames.max(1);
+    let (z, y) = match idx % 3 {
+        0 => (format!("1+0.05*on/{f}"), "ih/2-(ih/zoom/2)".to_string()),
+        1 => (format!("1.05-0.05*on/{f}"), "ih/2-(ih/zoom/2)".to_string()),
+        _ => (
+            "1.05".to_string(),
+            format!("(ih-ih/zoom)*(0.75-0.5*on/{f})"),
+        ),
+    };
+    let camera = format!(
+        "scale=1620:2880,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='{y}':d=1:s=1080x1920:fps={FPS}"
+    );
     let cover = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1";
     let (input, bgf): (Vec<String>, String) = match media {
         Some(Media::Video(p)) => (vec![s("-stream_loop"), s("-1"), s("-t"), format!("{d:.3}"), s("-i"), p.to_string_lossy().to_string()], format!("[0:v]{cover},fps={FPS}[bg]")),
@@ -550,7 +582,7 @@ fn segment_args(
     ]);
     a.extend([
         s("-filter_complex"),
-        format!("{bgf};[1:v]format=rgba,fps={FPS},fade=t=in:st=0:d=0.2:alpha=1[ov];[bg][ov]overlay=0:0:format=auto,format=yuv420p[v]"),
+        format!("{bgf};[1:v]format=rgba,fps={FPS},fade=t=in:st=0:d=0.2:alpha=1[ov];[bg][ov]overlay=0:0:format=auto,{camera},format=yuv420p[v]"),
         s("-map"),
         s("[v]"),
         s("-frames:v"),
@@ -566,6 +598,63 @@ fn segment_args(
         s("-pix_fmt"),
         s("yuv420p"),
         s("-an"),
+        out.to_string_lossy().to_string(),
+    ]);
+    a
+}
+
+/// Thời gian chuyển cảnh (giây)
+const XF: f64 = 0.35;
+const TRANSITIONS: [&str; 6] = [
+    "smoothleft",
+    "smoothup",
+    "circleopen",
+    "slideleft",
+    "smoothright",
+    "slideup",
+];
+
+/// Ghép các đoạn cảnh bằng xfade. Cảnh i bắt đầu đúng lúc cuts[i] (đoạn trước dài thêm XF để chồng).
+fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path) -> Vec<String> {
+    let mut a: Vec<String> = vec![];
+    for sg in segs {
+        a.extend([s("-i"), sg.to_string_lossy().to_string()]);
+    }
+    if segs.len() == 1 {
+        a.extend([s("-c"), s("copy"), out.to_string_lossy().to_string()]);
+        return a;
+    }
+    let mut fc = String::new();
+    let mut prev = "[0:v]".to_string();
+    for i in 1..segs.len() {
+        let label = if i + 1 == segs.len() {
+            "[v]".to_string()
+        } else {
+            format!("[x{i}]")
+        };
+        fc += &format!(
+            "{prev}[{i}:v]xfade=transition={}:duration={XF}:offset={:.3}{label};",
+            TRANSITIONS[(i - 1) % TRANSITIONS.len()],
+            cuts[i]
+        );
+        prev = label;
+    }
+    fc.pop();
+    a.extend([
+        s("-filter_complex"),
+        fc,
+        s("-map"),
+        s("[v]"),
+        s("-r"),
+        s(FPS),
+        s("-c:v"),
+        s("libx264"),
+        s("-preset"),
+        s("veryfast"),
+        s("-crf"),
+        s("16"),
+        s("-pix_fmt"),
+        s("yuv420p"),
         out.to_string_lossy().to_string(),
     ]);
     a
@@ -589,10 +678,6 @@ fn final_args(
     out: &Path,
 ) -> Vec<String> {
     let mut a: Vec<String> = vec![
-        s("-f"),
-        s("concat"),
-        s("-safe"),
-        s("0"),
         s("-i"),
         segs.to_string_lossy().to_string(),
         s("-i"),
