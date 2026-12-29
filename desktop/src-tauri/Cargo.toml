@@ -9,9 +9,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 shortpilot = { path = "../.." }
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"
 anyhow = "1"
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }

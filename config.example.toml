@@ -15,7 +15,7 @@ use_claude = true                # dùng Claude khi các nhà miễn phí lỗi/
 [voice]
 provider = "edge"                # Microsoft Edge TTS (miễn phí)
 voice = "vi-VN-NamMinhNeural"    # giọng nam; nữ: vi-VN-HoaiMyNeural
-rate = "+10%"
+rate = "+20%"                    # nhanh hơn bình thường
 pitch = "+0Hz"
 
 [video]

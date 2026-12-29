@@ -251,7 +251,8 @@ impl Engine {
             p.video = Some(dir.join("video.mp4").to_string_lossy().to_string());
             p.duration = main.duration;
             tracing::info!("Ghép video so sánh 3 hook");
-            let ff = Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir)?;
+            let ff =
+                crate::ffmpeg::ensure(&self.cfg.tools.ffmpeg, &self.data_dir, &self.http).await?;
             let reel = dir.join("hooks-abc.mp4");
             hooks_reel(
                 &ff,
@@ -360,7 +361,7 @@ impl Engine {
         if sc.scenes.is_empty() {
             bail!("Kịch bản không có cảnh nào");
         }
-        let ff = Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir)?;
+        let ff = crate::ffmpeg::ensure(&self.cfg.tools.ffmpeg, &self.data_dir, &self.http).await?;
         let dir = p.dir(&self.data_dir);
         let mut sc = sc;
         if let Ok(raw) = std::fs::read_to_string(dir.join("readme.src.md")) {

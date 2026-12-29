@@ -46,8 +46,20 @@ impl Engine {
 
     /// Gom tin hot rồi nhờ AI chọn ~8 chủ đề hợp kênh
     pub async fn find_ideas(&self, lang: &str, hint: &str) -> Result<IdeaList> {
+        self.find_ideas_excluding(lang, hint, &Default::default())
+            .await
+    }
+
+    /// Như find_ideas nhưng bỏ các tin đã làm (theo URL)
+    pub async fn find_ideas_excluding(
+        &self,
+        lang: &str,
+        hint: &str,
+        exclude: &std::collections::HashSet<String>,
+    ) -> Result<IdeaList> {
         tracing::info!("Gom tin hot (Google Trends, báo, Hacker News, GitHub)");
-        let cands: Vec<Candidate> = sources::collect(&self.http, &self.cfg.sources).await;
+        let mut cands: Vec<Candidate> = sources::collect(&self.http, &self.cfg.sources).await;
+        cands.retain(|c| !exclude.contains(&c.url));
         if cands.is_empty() {
             bail!("Không lấy được tin nào (kiểm tra mạng hoặc nguồn tin trong Cài đặt)");
         }
@@ -138,7 +150,7 @@ impl Engine {
                     angle: x["angle"].as_str().unwrap_or("").to_string(),
                     why: x["why"].as_str().unwrap_or("").to_string(),
                     // tin từ GitHub Trending → dạng review repo
-                    template: if src.is_some_and(|c| c.source == crate::sources::TRENDING) {
+                    template: if src.is_some_and(|c| c.source.starts_with("GitHub")) {
                         "repo_review".into()
                     } else if ready.contains(&t) {
                         t

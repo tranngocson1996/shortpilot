@@ -10,7 +10,10 @@ use shortpilot::{ffmpeg, tts, Engine};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::State;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
 
 // ---------------- Nhật ký (tracing → bộ nhớ, giao diện đọc dần) ----------------
 
@@ -317,6 +320,93 @@ async fn render_ab(st: State<'_, St>, id: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn autopilot_status(st: State<St>) -> Result<Value, String> {
+    let cfg = Config::load_or_default(&st.cfg_path()).map_err(err)?;
+    let a = shortpilot::autopilot::load_state(&st.data_dir);
+    Ok(json!({
+        "enabled": cfg.autopilot.enabled,
+        "next": shortpilot::autopilot::next_run(&cfg.autopilot.times),
+        "last_run": a.last_run,
+        "last_result": a.last_result,
+        "seen": shortpilot::autopilot::load_seen(&st.data_dir).len(),
+    }))
+}
+
+#[tauri::command]
+async fn autopilot_run_now(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Tự động: quét tin & làm video", async move {
+        eng.autopilot_run().await.map(|v| json!(v)).map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+fn mark_reviewed(st: State<St>, id: String) -> Result<(), String> {
+    let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
+    p.reviewed = true;
+    p.save(&st.data_dir).map_err(err)
+}
+
+#[tauri::command]
+fn get_autostart(app: tauri::AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    let a = app.autolaunch();
+    if on { a.enable() } else { a.disable() }.map_err(err)
+}
+
+/// Bộ hẹn giờ chạy nền: 30 giây kiểm tra 1 lần, đến giờ thì chạy 1 lượt tự động
+fn spawn_scheduler(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let st = app.state::<St>();
+            let Ok(eng) = st.engine() else { continue };
+            if !eng.cfg.autopilot.enabled {
+                continue;
+            }
+            let mut ast = shortpilot::autopilot::load_state(&st.data_dir);
+            let Some(key) = shortpilot::autopilot::due(&eng.cfg.autopilot.times, &ast) else {
+                continue;
+            };
+            if st
+                .busy
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, h)| !h.inner().is_finished())
+            {
+                continue; // đang bận việc khác, lát kiểm tra lại
+            }
+            ast.done.push(key.clone());
+            let keep = ast.done.len().saturating_sub(60);
+            ast.done.drain(..keep);
+            shortpilot::autopilot::save_state(&st.data_dir, &ast);
+            st.logs.note(&format!("Đến giờ tự động ({key})"));
+            let _ = job(&st, "Tự động: quét tin & làm video", async move {
+                eng.autopilot_run()
+                    .await
+                    .map(|v| json!(v.len()))
+                    .map_err(err)
+            })
+            .await;
+        }
+    });
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+#[tauri::command]
 async fn check(st: State<'_, St>) -> Result<Value, String> {
     let eng = st.engine()?;
     job(&st, "Kiểm tra kết nối", async move {
@@ -353,7 +443,7 @@ async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
             Err(e) => tracing::warn!("Không lấy được giọng Google: {e:#}"),
         }
     }
-    out.extend(shortpilot::systts::voices(&locale).await.into_iter().map(|v| json!({"id": v.id, "gender": v.gender, "locale": v.locale, "provider": "Hệ thống", "name": v.name})));
+    // giọng hệ thống (máy đọc) không đưa vào danh sách chọn: nghe quá máy
     let ek = eng.cfg.secrets.elevenlabs_key.trim().to_string();
     if !ek.is_empty() && locale.starts_with("vi") {
         match shortpilot::eleven::voices(&eng.http, &ek).await {
@@ -441,9 +531,13 @@ fn main() {
             .with(stdout)
             .init();
     }
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(St {
             data_dir,
             logs: sink,
@@ -464,6 +558,11 @@ fn main() {
             rewrite,
             render,
             check,
+            autopilot_status,
+            autopilot_run_now,
+            mark_reviewed,
+            get_autostart,
+            set_autostart,
             render_ab,
             get_ideas,
             find_ideas,
@@ -472,6 +571,37 @@ fn main() {
             preview_voice,
             list_models
         ])
-        .run(tauri::generate_context!())
+        .setup(|app| {
+            // icon trên thanh menu (macOS) / khay hệ thống (Windows): đóng cửa sổ app vẫn chạy để tự động làm video
+            let open = MenuItem::with_id(app, "open", "Mở ShortPilot", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Thoát ShortPilot", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("ShortPilot")
+                .menu(&menu)
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "open" => show_main(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            spawn_scheduler(app.handle().clone());
+            Ok(())
+        })
+        .on_window_event(|w, ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        })
+        .build(tauri::generate_context!())
         .expect("không mở được ShortPilot");
+    app.run(|handle, ev| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = ev {
+            show_main(handle);
+        }
+        let _ = (handle, &ev);
+    });
 }

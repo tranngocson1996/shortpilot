@@ -32,6 +32,12 @@ pub struct Project {
     /// Video ghép 3 đoạn hook để so sánh
     #[serde(default)]
     pub hooks_reel: Option<String>,
+    /// Tạo bởi chế độ tự động
+    #[serde(default)]
+    pub auto: bool,
+    /// Người dùng đã mở xem (video tự động)
+    #[serde(default)]
+    pub reviewed: bool,
     /// Repo GitHub (thể loại review repo)
     #[serde(default)]
     pub repo: Option<crate::repo::RepoInfo>,

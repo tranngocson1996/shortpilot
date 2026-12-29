@@ -1,4 +1,5 @@
 //! ShortPilot: sản xuất video ngắn bằng AI. Thư viện dùng chung cho CLI và app desktop.
+pub mod autopilot;
 pub mod cdp;
 pub mod claude;
 pub mod config;
@@ -115,7 +116,7 @@ impl Engine {
             )),
             Err(e) => out.push(("Giọng đọc".into(), false, format!("{e:#}"))),
         }
-        match ffmpeg::Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir) {
+        match ffmpeg::ensure(&self.cfg.tools.ffmpeg, &self.data_dir, &self.http).await {
             Ok(ff) => {
                 let v = ff.version().await.unwrap_or_default();
                 out.push((

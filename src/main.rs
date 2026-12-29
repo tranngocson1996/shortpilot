@@ -71,6 +71,8 @@ enum Cmd {
         #[arg(long, default_value = "")]
         hint: String,
     },
+    /// Chạy 1 lượt tự động: quét nguồn, chọn chủ đề, viết kịch bản, dựng video (dùng với Task Scheduler / cron)
+    Autopilot,
     /// Thử dựng 3D bằng trình duyệt (kiểm tra WebGL, tốc độ)
     Toon3dTest,
     /// Kiểm tra AI, giọng đọc, ffmpeg, Pexels
@@ -209,6 +211,19 @@ async fn main() -> Result<()> {
                 println!(
                     "{i}. [{}] {}\n   Góc kể: {}\n   Vì sao hot: {}\n   Nguồn: {}\n",
                     x.template, x.title, x.angle, x.why, x.source_title
+                );
+            }
+        }
+        Cmd::Autopilot => {
+            for p in eng.autopilot_run().await? {
+                println!(
+                    "{}  [{}]  {}",
+                    p.id,
+                    p.status,
+                    p.script
+                        .as_ref()
+                        .map(|s| s.title.as_str())
+                        .unwrap_or(&p.topic)
                 );
             }
         }

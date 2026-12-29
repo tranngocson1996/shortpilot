@@ -125,7 +125,6 @@ async fn hackernews(http: &reqwest::Client, n: usize) -> Vec<Candidate> {
     join_all(futs).await.into_iter().flatten().collect()
 }
 
-#[allow(dead_code)]
 async fn github(http: &reqwest::Client, n: usize, days: i64, token: &str) -> Vec<Candidate> {
     if n == 0 {
         return vec![];
@@ -322,8 +321,24 @@ pub fn parse_trends(xml: &str, geo: &str) -> Vec<Candidate> {
 pub async fn collect(http: &reqwest::Client, s: &Sources) -> Vec<Candidate> {
     let mut all = google_trends(http, &s.google_trends_geo).await;
     if s.github_trending {
-        all.extend(github_trending(http, "daily", "").await);
+        let langs: Vec<String> = if s.github_languages.is_empty() {
+            vec![String::new()]
+        } else {
+            s.github_languages.clone()
+        };
+        for l in langs {
+            all.extend(github_trending(http, "daily", &l).await);
+        }
     }
+    all.extend(
+        github(
+            http,
+            s.github_new_repos,
+            7,
+            &std::env::var("GITHUB_TOKEN").unwrap_or_default(),
+        )
+        .await,
+    );
     let rss_futs = join_all(s.rss.iter().map(|u| rss(http, u)));
     let (rss_all, hn) = tokio::join!(rss_futs, hackernews(http, s.hackernews_top));
     all.extend(rss_all.into_iter().flatten());
@@ -350,16 +365,42 @@ pub async fn article_text(http: &reqwest::Client, url: &str, max_chars: usize) -
     };
     use scraper::{Html, Selector};
     let doc = Html::parse_document(&html);
-    let sel = Selector::parse("article p, main p, p").unwrap();
+    // ưu tiên phần thân bài; chỉ lấy toàn trang khi không có thẻ article/main
+    let primary = Selector::parse(
+        "article p, main p, [itemprop=articleBody] p, .detail-content p, .fck_detail p",
+    )
+    .unwrap();
+    let all = Selector::parse("p").unwrap();
+    let mut paras: Vec<String> = doc
+        .select(&primary)
+        .map(|p| p.text().collect::<String>())
+        .collect();
+    if paras.iter().map(|p| p.len()).sum::<usize>() < 400 {
+        paras = doc
+            .select(&all)
+            .map(|p| p.text().collect::<String>())
+            .collect();
+    }
+    // bỏ chân trang: địa chỉ toà soạn, giấy phép, liên hệ…
+    const JUNK: [&str; 12] = [
+        "giấy phép",
+        "tầng ",
+        "email",
+        "hotline",
+        "©",
+        "copyright",
+        "chịu trách nhiệm",
+        "liên hệ quảng cáo",
+        "địa chỉ",
+        "all rights reserved",
+        "cookie",
+        "đăng ký nhận tin",
+    ];
     let mut out = String::new();
-    for p in doc.select(&sel) {
-        let t = p
-            .text()
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if t.chars().count() < 40 {
+    for p in paras {
+        let t = p.split_whitespace().collect::<Vec<_>>().join(" ");
+        let low = t.to_lowercase();
+        if t.chars().count() < 40 || JUNK.iter().any(|j| low.contains(j)) {
             continue;
         }
         out += &t;

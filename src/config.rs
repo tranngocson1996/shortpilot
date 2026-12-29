@@ -23,6 +23,9 @@ pub struct Config {
     /// Nguồn tin hot để gợi ý chủ đề
     #[serde(default)]
     pub sources: Sources,
+    /// Chế độ tự động: đến giờ quét nguồn, chọn chủ đề, viết kịch bản và dựng video
+    #[serde(default)]
+    pub autopilot: Autopilot,
     #[serde(default)]
     pub tools: Tools,
     #[serde(default)]
@@ -109,7 +112,7 @@ impl Default for VoiceCfg {
         Self {
             provider: "edge".into(),
             voice: "vi-VN-HoaiMyNeural".into(),
-            rate: "+10%".into(),
+            rate: "+20%".into(),
             pitch: "+0Hz".into(),
         }
     }
@@ -189,6 +192,45 @@ pub struct Sources {
     /// Số tin top Hacker News (0 = tắt)
     pub hackernews_top: usize,
     pub github_trending: bool,
+    /// Ngôn ngữ lập trình cho GitHub Trending (trống = tất cả), ví dụ ["python", "typescript"]
+    pub github_languages: Vec<String>,
+    /// Số repo mới (tạo trong 7 ngày) nhiều sao nhất (0 = tắt)
+    pub github_new_repos: usize,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Autopilot {
+    pub enabled: bool,
+    /// Giờ chạy mỗi ngày, ví dụ ["07:00", "19:00"]
+    pub times: Vec<String>,
+    /// Số video mỗi lượt
+    pub per_run: usize,
+    /// Dựng video luôn (không chỉ viết kịch bản)
+    pub render: bool,
+    /// Dựng 3 bản hook A/B/C
+    pub ab: bool,
+    /// Ngôn ngữ video: vi | en
+    pub language: String,
+    /// Thể loại cho tin công nghệ (repo GitHub luôn dùng review repo)
+    pub news_template: String,
+    /// Ưu tiên chủ đề, ví dụ "AI, bảo mật"
+    pub hint: String,
+}
+
+impl Default for Autopilot {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            times: vec!["07:00".into(), "19:00".into()],
+            per_run: 2,
+            render: true,
+            ab: false,
+            language: "vi".into(),
+            news_template: "it_news".into(),
+            hint: String::new(),
+        }
+    }
 }
 
 impl Default for Sources {
@@ -203,6 +245,8 @@ impl Default for Sources {
             ],
             hackernews_top: 15,
             github_trending: true,
+            github_languages: vec![],
+            github_new_repos: 5,
         }
     }
 }

@@ -29,6 +29,26 @@ Thêm thể loại mới: viết prompt trong `src/prompts/<id>.md` và khai bá
 - **Một nguồn AI**: LM Studio / Ollama chạy trên máy (miễn phí), hoặc key Gemini / Groq / OpenRouter (miễn phí), hoặc Claude API key.
 - **Pexels API key** (tuỳ chọn, miễn phí tại pexels.com/api) để có video nền thật. Không có thì dùng nền tự tạo.
 
+## Chạy trên Windows với LM Studio
+
+- **ffmpeg**: không cần cài, app tự tải bản cho Windows (~90 MB) vào `%APPDATA%\ShortPilot\bin` ở lần dựng đầu.
+- **Hoạt hình 3D / review repo**: dùng Microsoft Edge có sẵn trên Windows (chạy ẩn).
+- **LM Studio**: Cài đặt → AI → `+ LM Studio` (địa chỉ `http://localhost:1234/v1`, model `auto`). Trong LM Studio bật
+  *Developer → Start Server*. App tự nạp model với ngữ cảnh 16K qua lệnh `lms` (có sau khi mở LM Studio lần đầu).
+- **Chọn model**: càng lớn viết càng chuẩn. Máy 8 GB VRAM chạy được model ~8–12B (Q4); 16 GB chạy ~14–27B; 24 GB chạy ~32B.
+  Model 12B trở xuống (như Gemma 4 12B) hay viết sai định dạng với dạng review repo / hook A/B/C — nên dùng model 14B+
+  (Gemma, Qwen… bản mới nhất trong LM Studio) hoặc Claude cho các dạng này.
+- **Tự động mỗi ngày**: bật trong app (Cài đặt → Tự động, tick “Mở app khi bật máy”), hoặc dùng Task Scheduler gọi
+  `shortpilot.exe autopilot`.
+- **Build bản Windows trên máy Windows**: cài Rust (rustup) + `cargo install tauri-cli --version '^2'`, rồi
+  `cd desktop\src-tauri && cargo tauri build` → file `.msi` / `.exe` trong `target\release\bundle`.
+
+## Tự động (như PagePilot)
+
+Đến giờ hẹn, app quét GitHub Trending (theo ngôn ngữ), repo mới nhiều sao trong tuần, Hacker News, báo công nghệ,
+Google Trends; bỏ các tin đã làm (`seen.json`); AI chọn chủ đề, trộn repo GitHub (dạng review repo) với tin công nghệ;
+viết kịch bản (3 hook) và dựng video vào mục Dự án với nhãn “🤖 Tự động · mới”. Đóng cửa sổ thì app vẫn chạy ở khay hệ thống.
+
 ## App desktop (Tauri)
 
 - `desktop/src-tauri`: app Tauri 2, gọi thẳng thư viện lõi `shortpilot`.
@@ -56,6 +76,9 @@ shortpilot render <id>                       # dựng lại sau khi sửa
 shortpilot voices vi                         # giọng Edge TTS
 shortpilot say "Xin chào" --out thu.mp3      # nghe thử giọng
 shortpilot check                             # kiểm tra AI, giọng đọc, ffmpeg, Pexels
+shortpilot ideas                             # gợi ý chủ đề từ tin hot
+shortpilot autopilot                         # 1 lượt tự động (dùng với Task Scheduler / cron)
+shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
 ```
 
 ## Ghi chú kỹ thuật

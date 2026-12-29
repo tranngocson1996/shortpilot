@@ -142,6 +142,7 @@ $("#st-new").onclick = () => {
 
 async function openProject(id) {
   cur = await call("get_project", { id });
+  if (cur.project.auto && !cur.project.reviewed) invoke("mark_reviewed", { id }).catch(() => {});
   go("studio");
   $("#idea").style.display = "none";
   $("#st-new").style.display = "";
@@ -422,7 +423,23 @@ function renderIdeas() {
     )
     .join("");
 }
+async function loadAuto() {
+  try {
+    const a = await invoke("autopilot_status");
+    const last = a.last_run ? `Lần trước: ${a.last_run.slice(0, 16).replace("T", " ")} (${a.last_result})` : "Chưa chạy lần nào";
+    $("#auto-info").textContent = a.enabled
+      ? `Đang bật · lượt tới: ${a.next} · ${last} · đã làm ${a.seen} tin`
+      : `Đang tắt · bật trong Cài đặt → Tự động để app tự quét tin và làm video mỗi ngày. ${last}`;
+  } catch (_) {}
+}
+$("#auto-now").onclick = async () => {
+  const v = await call("autopilot_run_now", {}, (r) => `Tự động xong ${r.length} video, xem ở mục Dự án`);
+  loadAuto();
+  if (v?.length) go("projects");
+};
+
 async function loadIdeas() {
+  loadAuto();
   if (!IDEAS) IDEAS = await call("get_ideas");
   if (IDEAS?.language) $("#id-lang").value = IDEAS.language;
   renderIdeas();
@@ -464,7 +481,7 @@ async function loadProjects() {
       const date = (p.created || "").slice(0, 16).replace("T", " ");
       return `<div class="proj" data-id="${p.id}">
         <div class="thumb">${p.status === "done" ? `<img src="${fileSrc(cover)}" alt="" onerror="this.remove()">` : "Chưa dựng"}</div>
-        <div class="meta"><div class="ttl">${esc(title)}</div><div class="row between">${tag(p.status)}<button class="btn icon danger" data-del="${p.id}" aria-label="Xoá">✕</button></div><div class="muted small">${esc(date)}${p.duration ? " · " + p.duration.toFixed(0) + "s" : ""}</div></div>
+        <div class="meta"><div class="ttl">${esc(title)}</div>${p.auto ? `<span class="tag ${p.reviewed ? "neutral" : "warn"}">🤖 Tự động${p.reviewed ? "" : " · mới"}</span>` : ""}<div class="row between">${tag(p.status)}<button class="btn icon danger" data-del="${p.id}" aria-label="Xoá">✕</button></div><div class="muted small">${esc(date)}${p.duration ? " · " + p.duration.toFixed(0) + "s" : ""}</div></div>
       </div>`;
     })
     .join("");
@@ -609,6 +626,19 @@ async function renderSettings() {
       <div class="field"><label>RSS (mỗi dòng 1 link)</label><div><textarea rows="4" id="src-rss">${esc((CFG.sources?.rss || []).join("\n"))}</textarea></div></div>
       ${field("Số tin Hacker News", "sources.hackernews_top", "number", { min: 0, max: 50 })}
       ${field("GitHub Trending", "sources.github_trending", "checkbox")}
+      <div class="field"><label>Ngôn ngữ GitHub Trending</label><div><input type="text" id="src-langs" value="${esc((CFG.sources?.github_languages || []).join(", "))}" placeholder="Trống = tất cả · ví dụ: python, typescript, rust"></div></div>
+      ${field("Repo mới nhiều sao (7 ngày)", "sources.github_new_repos", "number", { min: 0, max: 30, help: "Số repo mới tạo trong tuần có nhiều sao nhất (0 = tắt)" })}
+    </div>
+    <h2>Tự động (như PagePilot)</h2><div class="card">
+      ${field("Bật tự động", "autopilot.enabled", "checkbox", { help: "Đến giờ app tự quét nguồn tin, bỏ tin đã làm, AI chọn chủ đề (trộn repo GitHub + tin công nghệ), viết kịch bản và dựng video. Đóng cửa sổ app vẫn chạy ở khay hệ thống." })}
+      <div class="field"><label>Giờ chạy mỗi ngày</label><div><input type="text" id="ap-times" value="${esc((CFG.autopilot?.times || []).join(", "))}" placeholder="07:00, 19:00"></div></div>
+      ${field("Số video mỗi lượt", "autopilot.per_run", "number", { min: 1, max: 6 })}
+      ${field("Dựng video luôn", "autopilot.render", "checkbox", { help: "Tắt thì chỉ viết kịch bản để bạn sửa rồi dựng" })}
+      ${field("Dựng 3 bản hook A/B/C", "autopilot.ab", "checkbox")}
+      ${field("Ngôn ngữ video", "autopilot.language", "select", { options: [["vi", "Tiếng Việt (giọng nam NamMinh)"], ["en", "English (giọng nam Mỹ Andrew)"]] })}
+      ${field("Thể loại cho tin công nghệ", "autopilot.news_template", "select", { options: TEMPLATES.filter((t) => t.ready && t.id !== "repo_review").map((t) => [t.id, t.group + " · " + t.name]), help: "Repo GitHub luôn làm dạng Review repo" })}
+      ${field("Ưu tiên chủ đề", "autopilot.hint", "text", { placeholder: "Ví dụ: AI, bảo mật, công cụ cho dev" })}
+      <div class="field"><label>Mở app khi bật máy</label><div><input type="checkbox" id="autostart"></div></div>
     </div>
     <h2>Công cụ</h2><div class="card">
       ${field("Trình duyệt (hoạt hình 3D)", "tools.browser", "text", { placeholder: "Tự tìm Chrome / Edge", help: "Dạng Hoạt hình 3D dựng bằng Chrome hoặc Edge chạy ẩn (Windows có sẵn Edge)." })}
@@ -713,6 +743,21 @@ function bindSettings() {
     }
   };
   $("#open-data").onclick = () => T.opener.openPath(DATA_DIR);
+  $("#src-langs").oninput = (e) => {
+    e.stopPropagation();
+    CFG.sources.github_languages = e.target.value.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+    saveCfg();
+  };
+  $("#ap-times").oninput = (e) => {
+    e.stopPropagation();
+    CFG.autopilot.times = e.target.value.split(/[,\s]+/).map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}$/.test(x));
+    saveCfg();
+  };
+  invoke("get_autostart").then((on) => ($("#autostart").checked = on));
+  $("#autostart").onchange = (e) => {
+    e.stopPropagation();
+    call("set_autostart", { on: e.target.checked }, e.target.checked ? "Sẽ mở app khi bật máy" : "Đã tắt tự mở");
+  };
   $("#src-rss").oninput = (e) => {
     e.stopPropagation();
     CFG.sources.rss = e.target.value.split("\n").map((x) => x.trim()).filter(Boolean);

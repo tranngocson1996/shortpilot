@@ -146,6 +146,100 @@ impl Ff {
     }
 }
 
+/// Lấy ffmpeg; Windows chưa có thì tự tải bản build sẵn (gyan.dev, có libx264 + NVENC) vào <dữ liệu>/bin
+pub async fn ensure(configured: &str, data_dir: &Path, http: &reqwest::Client) -> Result<Ff> {
+    match Ff::new(configured, data_dir) {
+        Ok(f) => Ok(f),
+        Err(e) if cfg!(windows) && configured.trim().is_empty() => {
+            tracing::info!("Chưa có ffmpeg, đang tải bản cho Windows (~90 MB, chỉ tải 1 lần)…");
+            download_windows(http, data_dir)
+                .await
+                .map_err(|d| anyhow!("{e:#}. Tự tải cũng lỗi: {d:#}"))?;
+            Ff::new(configured, data_dir)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn download_windows(http: &reqwest::Client, data_dir: &Path) -> Result<()> {
+    let bin = data_dir.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    let zip = bin.join("ffmpeg-download.zip");
+    let urls = [
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+    ];
+    let mut ok = false;
+    for url in urls {
+        let Ok(mut resp) = http
+            .get(url)
+            .timeout(std::time::Duration::from_secs(900))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let total = resp.content_length().unwrap_or(0);
+        let mut f = std::fs::File::create(&zip)?;
+        let (mut got, mut next_log) = (0u64, 0u64);
+        use std::io::Write;
+        while let Some(chunk) = resp.chunk().await? {
+            f.write_all(&chunk)?;
+            got += chunk.len() as u64;
+            if got >= next_log {
+                tracing::info!("Tải ffmpeg: {} / {} MB", got / 1_048_576, total / 1_048_576);
+                next_log += 10 * 1_048_576;
+            }
+        }
+        ok = got > 1_000_000;
+        if ok {
+            break;
+        }
+    }
+    if !ok {
+        bail!("không tải được ffmpeg");
+    }
+    let tmp = bin.join("ffmpeg-extract");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    // Windows 10+ có sẵn tar (bsdtar) đọc được zip
+    let mut cmd = tokio::process::Command::new("tar");
+    cmd.arg("-xf").arg(&zip).arg("-C").arg(&tmp);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    if !cmd.status().await?.success() {
+        bail!("giải nén ffmpeg lỗi");
+    }
+    fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if let Some(x) = find(&p, name) {
+                    return Some(x);
+                }
+            } else if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+                return Some(p);
+            }
+        }
+        None
+    }
+    for name in ["ffmpeg.exe", "ffprobe.exe"] {
+        if let Some(p) = find(&tmp, name) {
+            std::fs::copy(&p, bin.join(name))?;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::remove_file(&zip);
+    if !bin.join("ffmpeg.exe").exists() {
+        bail!("không thấy ffmpeg.exe trong gói tải về");
+    }
+    tracing::info!("Đã cài ffmpeg vào {}", bin.display());
+    Ok(())
+}
+
 /// Dòng trong file danh sách concat của ffmpeg (đường dẫn có dấu ' cần thoát)
 pub fn concat_line(path: &Path) -> String {
     format!(

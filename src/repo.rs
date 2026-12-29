@@ -142,7 +142,9 @@ pub async fn shoot(
     let res: Result<_> = async {
         b.call("Emulation.setDeviceMetricsOverride", json!({"width": README_W, "height": 1400, "deviceScaleFactor": 2, "mobile": false})).await?;
         b.call("Page.enable", json!({})).await?;
-        let url = format!("file://{}", page.to_string_lossy().replace('\\', "/"));
+        let path = page.to_string_lossy().replace('\\', "/");
+        // Windows: C:/... cần dạng file:///C:/...
+        let url = if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") };
         b.call("Page.navigate", json!({"url": url})).await?;
         // chờ trang + ảnh tải xong (tối đa ~12 giây)
         b.eval(

@@ -145,12 +145,85 @@ pub struct Template {
     pub voice: &'static str,
     /// Giao diện: "dark" (nền tối) | "paper" (nền giấy, người que)
     pub theme: &'static str,
+    /// Các loại cảnh thể loại này được dùng
+    pub kinds: &'static [&'static str],
     #[serde(skip)]
     pub guide: &'static str,
 }
 
+/// Mô tả từng loại cảnh cho AI (chỉ gửi các loại thể loại dùng, để model nhỏ đỡ rối)
+const KIND_DOC: &[(&str, &str)] = &[
+    (
+        "hook",
+        r#""hook": cảnh mở đầu. text = câu tiêu đề gây tò mò, tối đa 8 từ. icons = [logo/biểu tượng chính của chủ đề]."#,
+    ),
+    (
+        "bullets",
+        r#""bullets": text = tiêu đề ngắn; items = 2–4 ý, mỗi ý tối đa 6 từ; icons = 1 icon cho mỗi ý (cùng thứ tự)."#,
+    ),
+    (
+        "diagram",
+        r#""diagram": sơ đồ luồng từ trên xuống, giải thích quy trình / cách hoạt động. text = tiêu đề; items = 2–4 bước, mỗi bước 1–3 từ (ví dụ "Dockerfile", "Image", "Container"); icons = 1 icon cho mỗi bước."#,
+    ),
+    (
+        "compare",
+        r#""compare": so sánh 2 thứ. text = tiêu đề; items = các dòng dạng "A | B": dòng đầu là tên 2 thứ (ví dụ "Máy ảo | Container"), các dòng sau là điểm khác nhau (ví dụ "Nặng vài GB | Nhẹ vài MB"), tối đa 4 dòng sau, mỗi vế tối đa 5 từ; icons = [icon vế trái, icon vế phải]."#,
+    ),
+    (
+        "code",
+        r#""code": text = tiêu đề ngắn; code = đoạn code ngắn, tối đa 11 dòng, mỗi dòng tối đa 34 ký tự; lang = ngôn ngữ (python, js, sql, bash, dockerfile…)."#,
+    ),
+    (
+        "terminal",
+        r#""terminal": text = tiêu đề ngắn; items = các dòng terminal, lệnh bắt đầu bằng "$ ", dòng kết quả không có "$". Tối đa 8 dòng, mỗi dòng tối đa 34 ký tự."#,
+    ),
+    (
+        "stock",
+        r#""stock": cảnh minh hoạ. text = một câu ngắn trên màn hình (tối đa 8 từ). icons = [1 icon minh hoạ]."#,
+    ),
+    (
+        "stick",
+        r#""stick": cảnh người que. text = tiêu đề nhỏ (có thể rỗng); actors = 1–2 nhân vật, mỗi nhân vật có name (ngắn, ví dụ "Dev mới", "Senior", "Sếp"), pose (stand, point, think, shrug, wave, laptop, celebrate, facepalm, run), mood (neutral, happy, sad, angry, surprised, confused), say (câu trong bóng thoại, tối đa 10 từ, có thể rỗng); icons = [0–1 đạo cụ, ví dụ "docker", "server", "bug"]."#,
+    ),
+    (
+        "toon",
+        r#""toon": cảnh hoạt hình 3D. text = tiêu đề lớn trên màn hình (thường chỉ cảnh đầu có, các cảnh khác để rỗng); setting = bối cảnh (office, home, street, classroom, server_room, space, park, stage, globe); camera = dolly | orbit | pan | close | wide; actors = 0–2 nhân vật (name gợi tả vai: "Dev", "Sếp", "Cô giáo", "Bác nông dân"…; pose như stick; mood như stick; say); icons = 0–2 đạo cụ nổi; items = các dòng chữ trên bảng (chỉ khi setting = classroom)."#,
+    ),
+    (
+        "repo_intro",
+        r#""repo_intro": giới thiệu repo. text = tiêu đề 2 phần ngăn bởi "|" (phần sau tô màu), ví dụ "Cho AI “mắt”|nhìn Internet 👁"; items = 4–6 nhãn ngắn có emoji đầu, ví dụ "🔒 Reddit"; tone = màu nhấn."#,
+    ),
+    (
+        "readme",
+        r#""readme": zoom vào README thật. text = tiêu đề 2 phần ngăn bởi "|" (ví dụ "Agent thường|bị chặn ở đâu?"); focus = một câu trích NGUYÊN VĂN, ngắn (4–10 từ) có thật trong README, đúng chỗ đang nói tới; items = 1–3 nhãn có emoji (ví dụ "🔒 Cần đăng nhập"); tone = red khi nói vấn đề/cảnh báo, green khi nói điểm tốt, blue khi trung tính."#,
+    ),
+    (
+        "usecase",
+        r#""usecase": một cách áp dụng thực tế. text = emoji + tiêu đề 2 phần ngăn bởi "|", ví dụ "🔍 Nghiên cứu|thị trường"; items = 0–3 dòng ví dụ minh hoạ ngắn; tone khác nhau giữa các cảnh usecase."#,
+    ),
+    (
+        "ask",
+        r#""ask": câu hỏi cuối video để kéo bình luận. text = câu hỏi ngắn."#,
+    ),
+    ("outro", r#""outro": cảnh kết. text = lời kêu gọi ngắn."#),
+];
+
+const K_IT: &[&str] = &[
+    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "outro",
+];
+const K_NEWS: &[&str] = &["hook", "bullets", "diagram", "compare", "stock", "outro"];
+const K_STICK: &[&str] = &["stick", "diagram", "code", "outro"];
+const K_TOON: &[&str] = &["toon", "diagram", "compare", "outro"];
+const K_REPO: &[&str] = &[
+    "repo_intro",
+    "readme",
+    "usecase",
+    "ask",
+    "terminal",
+    "outro",
+];
+
 const MALE: &str = "vi-VN-NamMinhNeural";
-const FEMALE: &str = "vi-VN-HoaiMyNeural";
 
 pub fn templates() -> Vec<Template> {
     vec![
@@ -162,6 +235,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "dark",
+            kinds: K_IT,
             guide: include_str!("prompts/it_explain.md"),
         },
         Template {
@@ -172,6 +246,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "dark",
+            kinds: K_IT,
             guide: include_str!("prompts/it_tips.md"),
         },
         Template {
@@ -182,6 +257,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "dark",
+            kinds: K_IT,
             guide: include_str!("prompts/it_mistake.md"),
         },
         Template {
@@ -192,6 +268,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "dark",
+            kinds: K_NEWS,
             guide: include_str!("prompts/it_news.md"),
         },
         Template {
@@ -202,6 +279,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "paper",
+            kinds: K_STICK,
             guide: include_str!("prompts/stick_story.md"),
         },
         Template {
@@ -212,6 +290,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "dark",
+            kinds: K_TOON,
             guide: include_str!("prompts/toon3d.md"),
         },
         Template {
@@ -222,6 +301,7 @@ pub fn templates() -> Vec<Template> {
             ready: true,
             voice: MALE,
             theme: "dark",
+            kinds: K_REPO,
             guide: include_str!("prompts/repo_review.md"),
         },
         Template {
@@ -230,8 +310,9 @@ pub fn templates() -> Vec<Template> {
             name: "Review sản phẩm affiliate",
             description: "Sắp có (giai đoạn 2)",
             ready: false,
-            voice: FEMALE,
+            voice: MALE,
             theme: "dark",
+            kinds: K_NEWS,
             guide: "",
         },
         Template {
@@ -240,8 +321,9 @@ pub fn templates() -> Vec<Template> {
             name: "Phim ngắn / drama",
             description: "Sắp có (giai đoạn 3)",
             ready: false,
-            voice: FEMALE,
+            voice: MALE,
             theme: "dark",
+            kinds: K_TOON,
             guide: "",
         },
     ]
@@ -257,7 +339,7 @@ pub fn template(id: &str) -> Result<Template> {
 
 /// Số từ lời đọc ứng với số giây (tiếng Việt ~3 từ/giây, tiếng Anh ~2.6 từ/giây)
 pub fn words_for(seconds: u32, lang: &str) -> u32 {
-    let wps = if lang == "en" { 2.6 } else { 3.0 };
+    let wps = if lang == "en" { 2.8 } else { 3.3 };
     (seconds as f32 * wps).round() as u32
 }
 
@@ -295,8 +377,44 @@ pub fn cta(cfg: &Config, lang: &str) -> String {
     }
 }
 
-fn schema() -> Value {
+fn schema(kinds: &[&str]) -> Value {
     let s = json!({"type": "string"});
+    let has = |k: &str| kinds.contains(&k);
+    // chỉ đưa các trường loại cảnh cần, model nhỏ đỡ phải điền trường thừa
+    let mut props = serde_json::Map::new();
+    props.insert("type".into(), json!({"type": "string", "enum": kinds}));
+    props.insert("narration".into(), s.clone());
+    props.insert("text".into(), s.clone());
+    props.insert("items".into(), json!({"type": "array", "items": s}));
+    props.insert("icons".into(), json!({"type": "array", "items": s}));
+    if has("stock") || has("hook") {
+        props.insert("keywords".into(), s.clone());
+    }
+    if has("code") {
+        props.insert("code".into(), s.clone());
+        props.insert("lang".into(), s.clone());
+    }
+    if has("stick") || has("toon") {
+        props.insert(
+            "actors".into(),
+            json!({"type": "array", "items": {
+                "type": "object", "additionalProperties": false, "required": ["name", "pose", "mood", "say"],
+                "properties": {"name": s, "pose": {"type": "string", "enum": crate::stick::POSES}, "mood": {"type": "string", "enum": crate::stick::MOODS}, "say": s}
+            }}),
+        );
+    }
+    if has("toon") {
+        props.insert(
+            "setting".into(),
+            json!({"type": "string", "enum": SETTINGS}),
+        );
+        props.insert("camera".into(), json!({"type": "string", "enum": CAMERAS}));
+    }
+    if has("readme") || has("repo_intro") {
+        props.insert("focus".into(), s.clone());
+        props.insert("tone".into(), json!({"type": "string", "enum": TONES}));
+    }
+    let required: Vec<String> = props.keys().cloned().collect();
     json!({
         "type": "object",
         "additionalProperties": false,
@@ -314,42 +432,7 @@ fn schema() -> Value {
                     "properties": {"style": {"type": "string", "enum": HOOK_STYLES}, "text": s, "narration": s}
                 }
             },
-            "scenes": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["type", "narration", "text", "items", "code", "lang", "keywords", "icons", "actors", "setting", "camera", "focus", "tone"],
-                    "properties": {
-                        "type": {"type": "string", "enum": SCENE_KINDS},
-                        "narration": s,
-                        "text": s,
-                        "items": {"type": "array", "items": s},
-                        "code": s,
-                        "lang": s,
-                        "keywords": s,
-                        "icons": {"type": "array", "items": s},
-                        "setting": s,
-                        "camera": s,
-                        "focus": s,
-                        "tone": s,
-                        "actors": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": ["name", "pose", "mood", "say"],
-                                "properties": {
-                                    "name": s,
-                                    "pose": {"type": "string", "enum": crate::stick::POSES},
-                                    "mood": {"type": "string", "enum": crate::stick::MOODS},
-                                    "say": s
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            "scenes": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": required, "properties": props}}
         }
     })
 }
@@ -368,7 +451,15 @@ fn system_prompt(cfg: &Config, t: &Template, seconds: u32, lang: &str) -> String
         .replace("{intro}", &intro_rule(cfg))
         .replace("{words}", &words_for(seconds, lang).to_string())
         .replace("{seconds}", &seconds.to_string());
-    format!("{base}\n{}", t.guide).replace("{icons}", &crate::icons::GENERIC.join(", "))
+    let kinds: String = KIND_DOC
+        .iter()
+        .filter(|(k, _)| t.kinds.contains(k))
+        .map(|(_, d)| format!("- {d}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{base}\n{}", t.guide)
+        .replace("{icons}", &crate::icons::GENERIC.join(", "))
+        .replace("{kinds}", &kinds)
 }
 
 /// Gọi AI viết kịch bản. Trả về (kịch bản, tên nhà cung cấp AI)
@@ -394,19 +485,164 @@ pub async fn write(
             if note.trim().is_empty() { "hay hơn, hook mạnh hơn" } else { note.trim() }
         );
     }
-    let (v, provider) = llm
-        .ask_json(Ask {
-            model: &cfg.models.writer,
-            system: &system,
-            user,
-            effort: &cfg.models.effort,
-            schema: Some(schema()),
-            tools: None,
-        })
-        .await?;
-    let script: Script = serde_json::from_value(v)
-        .map_err(|e| anyhow::anyhow!("Kịch bản sai định dạng từ {provider}: {e}"))?;
-    Ok((normalize(script, cfg, lang), provider))
+    // model nhỏ hay viết thiếu: kiểm tra rồi bắt viết lại (tối đa 2 lần), kèm lý do
+    let mut last: Option<(Script, String)> = None;
+    for attempt in 0..3 {
+        let (v, provider) = llm
+            .ask_json(Ask {
+                model: &cfg.models.writer,
+                system: &system,
+                user: user.clone(),
+                effort: &cfg.models.effort,
+                schema: Some(schema(t.kinds)),
+                tools: None,
+            })
+            .await?;
+        let script: Script = match serde_json::from_value(v) {
+            Ok(s) => normalize(s, cfg, lang),
+            Err(e) if attempt < 2 => {
+                tracing::warn!("Kịch bản sai định dạng từ {provider}, viết lại: {e}");
+                continue;
+            }
+            Err(e) => bail!("Kịch bản sai định dạng từ {provider}: {e}"),
+        };
+        match problems(&script, &t, seconds) {
+            None => {
+                let mut script = script;
+                fill_hooks(llm, cfg, &mut script, lang).await;
+                // hook A làm cảnh mở đầu
+                let script = if script.hooks.is_empty() {
+                    script
+                } else {
+                    script.with_hook(0)
+                };
+                return Ok((script, provider));
+            }
+            Some(why) => {
+                tracing::warn!("Kịch bản chưa đạt ({provider}): {why} — viết lại");
+                user += &format!("\n\nBản vừa rồi chưa đạt: {why}. Viết lại ĐẦY ĐỦ theo schema.");
+                last = Some((script, provider));
+            }
+        }
+    }
+    let (mut script, provider) =
+        last.ok_or_else(|| anyhow::anyhow!("AI không viết được kịch bản"))?;
+    fill_hooks(llm, cfg, &mut script, lang).await;
+    let script = if script.hooks.is_empty() {
+        script
+    } else {
+        script.with_hook(0)
+    };
+    Ok((script, provider))
+}
+
+/// Bỏ hook chép câu ví dụ trong hướng dẫn hoặc quá dài
+fn clean_hooks(s: &mut Script) {
+    const EXAMPLES: [&str; 8] = [
+        "dẹp đi em",
+        "database production",
+        "đếm hàng tồn",
+        "lỗi đỏ và muốn bỏ nghề",
+        "nhập hàng theo cảm tính",
+        "lỗi đánh máy",
+        "lỗ 20 triệu",
+        "5 giờ chiều thứ sáu",
+    ];
+    s.hooks.retain(|h| {
+        let low = h.narration.to_lowercase();
+        !EXAMPLES.iter().any(|e| low.contains(e)) && h.narration.split_whitespace().count() <= 20
+    });
+}
+
+/// Viết riêng 3 hook (lượt gọi nhỏ, model nhỏ làm tốt hơn) cho các kiểu còn thiếu
+async fn fill_hooks(llm: &Llm, cfg: &Config, s: &mut Script, lang: &str) {
+    for _ in 0..2 {
+        clean_hooks(s);
+        if s.hooks.len() >= 3 {
+            return;
+        }
+        let ctx: String = s
+            .scenes
+            .iter()
+            .take(3)
+            .map(|x| x.narration.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let language = if lang == "en" {
+            "English (US)"
+        } else {
+            "tiếng Việt"
+        };
+        let system = format!(
+            "Bạn viết câu mở đầu (hook) cho video ngắn, bằng {language}. Viết đúng 3 hook, mỗi hook dưới 15 từ, nói đúng nội dung video, có chi tiết cụ thể (con số, giờ giấc, câu nói), KHÔNG chung chung:\n\
+             - style \"quote\": mở bằng nguyên văn một câu nói thật của ai đó gắn với tình huống trong video.\n\
+             - style \"moment\": khoảnh khắc tệ nhất: thời điểm + hành động + cảm xúc.\n\
+             - style \"problem\": \"Nếu bạn từng [nỗi đau người xem]…, xem / nghe chuyện này.\"\n\
+             text = chữ lớn trên màn hình, dưới 8 từ."
+        );
+        let user = format!("Tiêu đề video: {}\nNội dung mở đầu: {}", s.title, ctx);
+        let schema = json!({"type": "object", "additionalProperties": false, "required": ["hooks"], "properties": {"hooks": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["style", "text", "narration"],
+            "properties": {"style": {"type": "string", "enum": HOOK_STYLES}, "text": {"type": "string"}, "narration": {"type": "string"}}}}}});
+        let Ok((v, _)) = llm
+            .ask_json(Ask {
+                model: &cfg.models.writer,
+                system: &system,
+                user,
+                effort: "low",
+                schema: Some(schema),
+                tools: None,
+            })
+            .await
+        else {
+            continue;
+        };
+        let got: Vec<Hook> = serde_json::from_value(v["hooks"].clone()).unwrap_or_default();
+        for h in got {
+            let st = h.style.trim().to_lowercase();
+            if HOOK_STYLES.contains(&st.as_str())
+                && !s.hooks.iter().any(|x| x.style == st)
+                && !h.narration.trim().is_empty()
+            {
+                s.hooks.push(Hook {
+                    style: st,
+                    text: h.text.trim().to_string(),
+                    narration: h.narration.trim().to_string(),
+                });
+            }
+        }
+        // giữ thứ tự A quote, B moment, C problem
+        s.hooks
+            .sort_by_key(|h| HOOK_STYLES.iter().position(|x| *x == h.style).unwrap_or(9));
+    }
+    clean_hooks(s);
+}
+
+/// Kịch bản có đủ dùng không (đủ cảnh, đủ loại cảnh bắt buộc, có hook)
+fn problems(s: &Script, t: &Template, seconds: u32) -> Option<String> {
+    let body = s.scenes.iter().filter(|x| x.kind != "outro").count();
+    let need = ((seconds as usize) / 10).clamp(4, 8);
+    if body < need {
+        return Some(format!(
+            "chỉ có {body} cảnh (cần ít nhất {need} cảnh ngoài outro)"
+        ));
+    }
+    if t.id == "repo_review" {
+        let n = |k: &str| s.scenes.iter().filter(|x| x.kind == k).count();
+        if n("readme") < 2 || n("usecase") < 1 {
+            return Some(
+                "cần ít nhất 2 cảnh readme (có focus trích nguyên văn README) và 1 cảnh usecase"
+                    .into(),
+            );
+        }
+    }
+    if s.scenes
+        .iter()
+        .any(|x| x.narration.split_whitespace().count() > 45)
+    {
+        return Some("có cảnh lời đọc quá dài (tối đa ~40 từ mỗi cảnh)".into());
+    }
+    None
 }
 
 /// Sửa các lỗi nhỏ AI hay mắc: loại cảnh lạ, cảnh rỗng, hashtag thiếu #, thiếu outro
@@ -663,7 +899,8 @@ mod tests {
     #[test]
     fn schema_lists_all_kinds() {
         assert_eq!(
-            schema()["properties"]["scenes"]["items"]["properties"]["type"]["enum"]
+            schema(SCENE_KINDS.as_slice())["properties"]["scenes"]["items"]["properties"]["type"]
+                ["enum"]
                 .as_array()
                 .unwrap()
                 .len(),
