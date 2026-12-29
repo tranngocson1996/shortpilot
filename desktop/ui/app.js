@@ -372,6 +372,7 @@ function renderSide() {
   const s = p.script;
   const post = s ? `${s.title}\n\n${s.caption}\n\n${(s.hashtags || []).join(" ")}`.trim() : "";
   $("#side-info").innerHTML = `
+    ${p.error && p.status !== "error" ? `<div class="card" style="border-color:var(--warning)"><b style="color:var(--warning)">Lưu ý</b><div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(p.error)}</div></div>` : ""}
     ${p.status === "error" ? `<div class="card" style="border-color:var(--danger)"><b style="color:var(--danger)">Lỗi khi dựng</b><div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(p.error)}</div></div>` : ""}
     ${p.status === "done" ? `<div class="row wrap" style="margin-bottom:12px"><button class="btn" id="sd-open">Mở video</button><button class="btn" id="sd-dir">Mở thư mục</button></div>` : ""}
     ${(p.variants || []).length ? `<div class="card"><h3>Bản thử hook</h3><div class="row wrap">${p.variants.map((v) => `<button class="btn" data-vid="${esc(v.video)}">Bản ${v.label} · ${HOOK_LABEL[v.style] || ""}</button>`).join("")}${p.hooks_reel ? `<button class="btn" data-vid="${esc(p.hooks_reel)}">So sánh 3 hook</button>` : ""}</div><div class="muted small" style="margin-top:8px">Đăng 3 bản (hoặc video so sánh) rồi xem bản nào giữ người xem lâu nhất ở 3 giây đầu.</div></div>` : ""}

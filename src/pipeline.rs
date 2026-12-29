@@ -171,6 +171,7 @@ impl Engine {
         p.save(&self.data_dir)?;
         let res: Result<()> = async {
             let mut variants = vec![];
+            let mut failed: Vec<String> = vec![];
             for (k, h) in base.hooks.iter().enumerate() {
                 let label = ["A", "B", "C"][k.min(2)];
                 tracing::info!(
@@ -178,9 +179,18 @@ impl Engine {
                     script::hook_label(&h.style, &p.language)
                 );
                 let name = format!("video-{}.mp4", label.to_lowercase());
-                let (total, hook_end) = self
+                let (total, hook_end) = match self
                     .render_inner(&p, base.with_hook(k), &name, k == p.hook)
-                    .await?;
+                    .await
+                {
+                    Ok(x) => x,
+                    Err(e) => {
+                        // 1 bản lỗi (thường do giọng đọc) thì giữ các bản khác
+                        tracing::warn!("Bản {label} lỗi: {e:#}");
+                        failed.push(format!("Bản {label}: {e:#}"));
+                        continue;
+                    }
+                };
                 variants.push(crate::project::Variant {
                     label: label.into(),
                     style: h.style.clone(),
@@ -194,8 +204,13 @@ impl Engine {
                 });
             }
             let dir = p.dir(&self.data_dir);
+            if variants.is_empty() {
+                bail!("{}", failed.join("; "));
+            }
+            let main_label = ["A", "B", "C"][p.hook.min(2)];
             let main = variants
-                .get(p.hook)
+                .iter()
+                .find(|v| v.label == main_label)
                 .or(variants.first())
                 .context("không có bản nào")?
                 .clone();
@@ -216,6 +231,12 @@ impl Engine {
             .await?;
             p.hooks_reel = Some(reel.to_string_lossy().to_string());
             p.variants = variants;
+            if !failed.is_empty() {
+                p.error = Some(format!(
+                    "Một số bản chưa dựng được (bấm dựng lại sau ít phút): {}",
+                    failed.join("; ")
+                ));
+            }
             Ok(())
         }
         .await;
@@ -232,6 +253,65 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    /// Đọc 1 đoạn kịch bản (nhiều cảnh), có lưu cache theo nội dung + giọng. Trả về (file, độ dài, mốc câu)
+    async fn voice_part(
+        &self,
+        work: &Path,
+        v: &crate::config::VoiceCfg,
+        texts: &[String],
+    ) -> Result<(PathBuf, f64, Vec<Word>)> {
+        let full = texts.join(" ");
+        let key = short_hash(&[&v.voice, &v.rate, &v.pitch, &full]);
+        let sj = work.join(format!("voice-{key}.json"));
+        // cache: {"ext": "mp3", "duration": 12.3, "sentences": [...]}
+        let cached: Option<(String, f64, Vec<Word>)> = std::fs::read_to_string(&sj)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| {
+                Some((
+                    v["ext"].as_str()?.to_string(),
+                    v["duration"].as_f64()?,
+                    serde_json::from_value(v["sentences"].clone()).ok()?,
+                ))
+            })
+            .filter(|(ext, _, _)| work.join(format!("voice-{key}.{ext}")).exists());
+        let (audio_path, audio_dur, sentences) = match cached {
+            Some((ext, d, ss)) => (work.join(format!("voice-{key}.{ext}")), d, ss),
+            None => {
+                let sp = if crate::google_tts::is_google_voice(&v.voice)
+                    || crate::eleven::is_eleven_voice(&v.voice)
+                {
+                    tts::speak_any(
+                        &self.http,
+                        &tts::Keys::from(&self.cfg),
+                        &full,
+                        &v.voice,
+                        &v.rate,
+                        &v.pitch,
+                    )
+                    .await?
+                } else {
+                    tts::speak_scenes(texts, &v.voice, &v.rate, &v.pitch).await?
+                };
+                let sents = if sp.sentences.is_empty() {
+                    tts::estimate_words(&full, sp.duration)
+                } else {
+                    sp.sentences
+                };
+                let path = work.join(format!("voice-{key}.{}", sp.ext));
+                std::fs::write(&path, &sp.audio)?;
+                std::fs::write(
+                    &sj,
+                    serde_json::to_string(
+                        &serde_json::json!({"ext": sp.ext, "duration": sp.duration, "sentences": sents}),
+                    )?,
+                )?;
+                (path, sp.duration, sents)
+            }
+        };
+        Ok((audio_path, audio_dur, sentences))
     }
 
     /// Dựng 1 video từ kịch bản `sc` ra file `out_name` trong thư mục dự án.
@@ -271,56 +351,21 @@ impl Engine {
             .iter()
             .map(|x| with_period(&x.narration))
             .collect();
-        let full = texts.join(" ");
-        let key = short_hash(&[&v.voice, &v.rate, &v.pitch, &full]);
-        let sj = work.join(format!("voice-{key}.json"));
-        // cache: {"ext": "mp3", "duration": 12.3, "sentences": [...]}
-        let cached: Option<(String, f64, Vec<Word>)> = std::fs::read_to_string(&sj)
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|v| {
-                Some((
-                    v["ext"].as_str()?.to_string(),
-                    v["duration"].as_f64()?,
-                    serde_json::from_value(v["sentences"].clone()).ok()?,
-                ))
-            })
-            .filter(|(ext, _, _)| work.join(format!("voice-{key}.{ext}")).exists());
-        let (audio_path, audio_dur, sentences) = match cached {
-            Some((ext, d, ss)) => (work.join(format!("voice-{key}.{ext}")), d, ss),
-            None => {
-                let sp = if crate::google_tts::is_google_voice(&v.voice)
-                    || crate::eleven::is_eleven_voice(&v.voice)
-                {
-                    tts::speak_any(
-                        &self.http,
-                        &tts::Keys::from(&self.cfg),
-                        &full,
-                        &v.voice,
-                        &v.rate,
-                        &v.pitch,
-                    )
-                    .await?
-                } else {
-                    tts::speak_scenes(&texts, &v.voice, &v.rate, &v.pitch).await?
-                };
-                let sents = if sp.sentences.is_empty() {
-                    tts::estimate_words(&full, sp.duration)
-                } else {
-                    sp.sentences
-                };
-                let path = work.join(format!("voice-{key}.{}", sp.ext));
-                std::fs::write(&path, &sp.audio)?;
-                std::fs::write(
-                    &sj,
-                    serde_json::to_string(
-                        &serde_json::json!({"ext": sp.ext, "duration": sp.duration, "sentences": sents}),
-                    )?,
-                )?;
-                (path, sp.duration, sents)
-            }
-        };
-        let mp3 = audio_path;
+        // đọc hook riêng, phần sau riêng: các bản thử hook A/B/C dùng chung phần sau đã lưu
+        let (hp, hd, hs) = self.voice_part(&work, v, &texts[..1]).await?;
+        let mut voice_parts = vec![hp];
+        let mut sentences = hs;
+        let mut audio_dur = hd;
+        if n > 1 {
+            let (bp, bd, bs) = self.voice_part(&work, v, &texts[1..]).await?;
+            voice_parts.push(bp);
+            sentences.extend(bs.into_iter().map(|w| Word {
+                text: w.text,
+                start: w.start + hd,
+                end: w.end + hd,
+            }));
+            audio_dur += bd;
+        }
         let starts = scene_starts(&texts, &sentences, audio_dur);
         let mut cuts: Vec<f64> = vec![0.0];
         for st in starts.iter().skip(1) {
@@ -492,16 +537,31 @@ impl Engine {
 
         // 4. Giọng đọc → wav đúng độ dài video
         let voice = work.join("voice.wav");
-        ff.run(&[
-            s("-i"),
-            mp3.to_string_lossy().to_string(),
-            s("-af"),
-            format!("aresample=48000,aformat=channel_layouts=mono,apad=whole_dur={total:.3},atrim=0:{total:.3}"),
+        let mut vargs: Vec<String> = vec![];
+        let mut vfc = String::new();
+        for (k, vp) in voice_parts.iter().enumerate() {
+            vargs.extend([s("-i"), vp.to_string_lossy().to_string()]);
+            vfc += &format!(
+                "[{k}:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=mono[p{k}];"
+            );
+        }
+        for k in 0..voice_parts.len() {
+            vfc += &format!("[p{k}]");
+        }
+        vfc += &format!(
+            "concat=n={}:v=0:a=1,apad=whole_dur={total:.3},atrim=0:{total:.3}[a]",
+            voice_parts.len()
+        );
+        vargs.extend([
+            s("-filter_complex"),
+            vfc,
+            s("-map"),
+            s("[a]"),
             s("-c:a"),
             s("pcm_s16le"),
             voice.to_string_lossy().to_string(),
-        ])
-        .await?;
+        ]);
+        ff.run(&vargs).await?;
 
         // 5. Phụ đề karaoke
         tracing::info!("Vẽ phụ đề ({} từ)", words.len());
