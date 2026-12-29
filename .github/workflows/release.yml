@@ -1,0 +1,60 @@
+# Phát hành ShortPilot (macOS + Windows) lên repo công khai shortpilot-releases; app đã cài tự cập nhật.
+# Tự chạy mỗi lần push code lên main (phiên bản = <major>.<minor>.<số lần chạy>), hoặc bấm tay:
+# Actions → Release desktop app → Run workflow.
+name: Release desktop app
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "desktop/**", "Cargo.toml", "Cargo.lock"]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --bundles app,dmg
+          - os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Đánh số phiên bản
+        shell: bash
+        run: |
+          base=$(grep -m1 '"version"' desktop/src-tauri/tauri.conf.json | sed -E 's/.*"([0-9]+)\.([0-9]+)\.[0-9]+".*/\1.\2/')
+          v="$base.${{ github.run_number }}"
+          echo "Phiên bản $v"
+          sed -i.bak -E "s/\"version\": \"[0-9.]+\"/\"version\": \"$v\"/" desktop/src-tauri/tauri.conf.json
+          sed -i.bak -E "s/^version = \"[0-9.]+\"/version = \"$v\"/" desktop/src-tauri/Cargo.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop/src-tauri
+          tauriScript: cargo tauri
+          args: ${{ matrix.args }}
+          owner: tranngocson1996
+          repo: shortpilot-releases
+          releaseCommitish: main
+          tagName: v__VERSION__
+          releaseName: ShortPilot v__VERSION__
+          releaseBody: "Bản cập nhật ShortPilot. Đã cài app: mở app → Cập nhật ngay. Chưa cài: tải -setup.exe (Windows) hoặc .dmg (Mac) bên dưới."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
