@@ -9,6 +9,8 @@
     "opener:allow-open-path",
     "opener:allow-reveal-item-in-dir",
     "dialog:default",
-    "autostart:default"
+    "autostart:default",
+    "updater:default",
+    "process:default"
   ]
 }

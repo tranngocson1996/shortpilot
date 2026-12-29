@@ -29,6 +29,18 @@ Thêm thể loại mới: viết prompt trong `src/prompts/<id>.md` và khai bá
 - **Một nguồn AI**: LM Studio / Ollama chạy trên máy (miễn phí), hoặc key Gemini / Groq / OpenRouter (miễn phí), hoặc Claude API key.
 - **Pexels API key** (tuỳ chọn, miễn phí tại pexels.com/api) để có video nền thật. Không có thì dùng nền tự tạo.
 
+## Cài đặt và cập nhật (giống PagePilot)
+
+- **Tải bản cài**: https://github.com/tranngocson1996/shortpilot-releases/releases/latest
+  → Windows: file `ShortPilot_x.y.z_x64-setup.exe` · macOS: file `.dmg`.
+  App chưa ký chứng chỉ: Windows bấm *More info → Run anyway*; macOS chuột phải → *Open* lần đầu.
+- **Tự cập nhật**: mỗi lần mở, app kiểm tra bản mới (ký số bằng khoá `~/.tauri/shortpilot-updater.key`) và hiện
+  nút “Cập nhật ngay”: tải, cài, tự mở lại.
+- **Phát hành bản mới**: tăng `version` trong `desktop/src-tauri/tauri.conf.json` (và `desktop/src-tauri/Cargo.toml`)
+  → GitHub → Actions → **Release desktop app** → Run workflow (~15 phút, build Mac + Windows, đăng lên shortpilot-releases).
+- **Build thẳng trên máy Windows** (không cần GitHub): `powershell -ExecutionPolicy Bypass -File desktop\build-windows.ps1`
+  — lần đầu tự cài Rust + Build Tools + tauri-cli, các lần sau chỉ build phần thay đổi rồi mở bộ cài.
+
 ## Chạy trên Windows với LM Studio
 
 - **ffmpeg**: không cần cài, app tự tải bản cho Windows (~90 MB) vào `%APPDATA%\ShortPilot\bin` ở lần dựng đầu.

@@ -643,6 +643,7 @@ async function renderSettings() {
     <h2>Công cụ</h2><div class="card">
       ${field("Trình duyệt (hoạt hình 3D)", "tools.browser", "text", { placeholder: "Tự tìm Chrome / Edge", help: "Dạng Hoạt hình 3D dựng bằng Chrome hoặc Edge chạy ẩn (Windows có sẵn Edge)." })}
       ${field("ffmpeg", "tools.ffmpeg", "text", { placeholder: FFMPEG ? "Tự tìm: " + FFMPEG : "Chưa tìm thấy", help: FFMPEG ? "Đang dùng: " + esc(FFMPEG) : "Cài ffmpeg: macOS <code>brew install ffmpeg</code> · Windows <code>winget install Gyan.FFmpeg</code>" })}
+      <div class="field"><label>Phiên bản</label><div class="row"><b id="app-ver">…</b><button class="btn" id="upd-check">Kiểm tra cập nhật</button></div><div class="help">App tự kiểm tra mỗi lần mở. Bản mới được ký số, app chỉ cài bản có chữ ký đúng.</div></div>
       <div class="field"><label>Thư mục dữ liệu</label><div class="row"><span class="small muted ellipsis">${esc(DATA_DIR)}</span><button class="btn" id="open-data">Mở</button></div></div>
     </div>
     <h2>Kiểm tra</h2><div class="card"><div style="padding:10px 0"><button class="btn primary" id="btn-check">Kiểm tra kết nối</button><div id="check-out" style="margin-top:10px"></div></div></div>`;
@@ -743,6 +744,8 @@ function bindSettings() {
     }
   };
   $("#open-data").onclick = () => T.opener.openPath(DATA_DIR);
+  T.app.getVersion().then((v) => ($("#app-ver").textContent = v));
+  $("#upd-check").onclick = () => checkUpdate(true);
   $("#src-langs").oninput = (e) => {
     e.stopPropagation();
     CFG.sources.github_languages = e.target.value.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -777,6 +780,52 @@ function updateSideNote() {
   $("#side-ai").innerHTML = ai.length ? `AI: ${esc(ai.join(" → "))}` : `<a href="#" data-go="settings">Chưa cấu hình AI</a>`;
 }
 
+// ---------------- Cập nhật app ----------------
+let pendingUpdate = null;
+async function checkUpdate(manual) {
+  try {
+    const u = await T.updater.check();
+    if (!u) {
+      if (manual) toast("Bạn đang dùng bản mới nhất");
+      $("#upd-banner").style.display = "none";
+      return null;
+    }
+    pendingUpdate = u;
+    $("#upd-title").textContent = `Có bản mới ${u.version} (đang dùng ${u.currentVersion})`;
+    $("#upd-notes").textContent = (u.body || "").split("\n")[0];
+    $("#upd-banner").style.display = "";
+    if (manual) toast(`Có bản mới ${u.version}`);
+    return u;
+  } catch (e) {
+    if (manual) toast("Không kiểm tra được cập nhật: " + e);
+    return null;
+  }
+}
+async function installUpdate() {
+  const u = pendingUpdate || (await checkUpdate(true));
+  if (!u) return;
+  if (!confirm(`Cập nhật lên ${u.version}? App sẽ tải về, cài và tự mở lại.`)) return;
+  const btn = $("#upd-go");
+  btn.disabled = true;
+  let total = 0, got = 0;
+  try {
+    await u.downloadAndInstall((ev) => {
+      if (ev.event === "Started") total = ev.data.contentLength || 0;
+      if (ev.event === "Progress") {
+        got += ev.data.chunkLength;
+        btn.textContent = total ? `Đang tải ${Math.round((got * 100) / total)}%` : "Đang tải…";
+      }
+      if (ev.event === "Finished") btn.textContent = "Đang cài…";
+    });
+    await T.process.relaunch();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "Cập nhật ngay";
+    toast("Cập nhật lỗi: " + e);
+  }
+}
+$("#upd-go").onclick = installUpdate;
+
 // ---------------- Khởi động ----------------
 (async function init() {
   const s = await call("get_settings");
@@ -790,6 +839,7 @@ function updateSideNote() {
   renderTemplates();
   updateSideNote();
   if (!FFMPEG) toast("Chưa tìm thấy ffmpeg. Xem Cài đặt → Công cụ.");
+  setTimeout(() => checkUpdate(false), 3000);
   if (s.start?.startsWith("project:")) openProject(s.start.slice(8));
   else if (s.start) go(s.start);
 })();

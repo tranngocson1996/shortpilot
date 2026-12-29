@@ -1,6 +1,6 @@
 [package]
 name = "shortpilot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Sản xuất video ngắn bằng AI: chủ đề → kịch bản → giọng đọc → hình → phụ đề → video 9:16"
 

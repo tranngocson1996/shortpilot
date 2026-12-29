@@ -538,6 +538,9 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        // tự cập nhật: tải bản mới (có chữ ký) từ repo shortpilot-releases, cài rồi mở lại
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(St {
             data_dir,
             logs: sink,
