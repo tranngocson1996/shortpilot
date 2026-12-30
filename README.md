@@ -81,6 +81,11 @@ thể loại, @handle). Khi đăng: Facebook Reels và YouTube Shorts đặt ả
 điện thoại); TikTok không nhận ảnh bìa riêng nên app gắn ảnh bìa vào 3 khung cuối video (đăng thẳng thì tự chọn
 khung đó, đăng từ hộp nháp thì bạn chọn khung cuối làm ảnh bìa). Sửa chữ và tạo lại trong khung **Đăng lên**.
 
+**Trang Đăng bài** (giống PagePilot): lịch hôm nay, tab *Chờ duyệt* / *Hàng chờ đăng* (kèm giờ sẽ đăng) / *Đã đăng*;
+mỗi video bấm 🚀 Đăng ngay hoặc 🗓 Xếp lịch. **Tạo lô N video** (1–10): quét tin hot → viết → dựng, xong thì xếp lịch
+luôn / gửi Telegram duyệt / để duyệt trong app. **Số video mỗi ngày**: app tự bốc giờ ngẫu nhiên trong khung giờ (lẻ phút,
+cách nhau ≥ N phút), hoặc chọn giờ cố định. Telegram: `/batch 5`.
+
 **Đăng bài**: chọn kênh mặc định, giờ đăng (video “Xếp lịch” được đăng lần lượt vào các giờ này), và “Tự đăng video
 tự động” (bỏ qua bước duyệt). Mỗi dự án có khung **Đăng lên** để đăng ngay / xếp lịch / gửi Telegram, kèm link bài đã đăng.
 

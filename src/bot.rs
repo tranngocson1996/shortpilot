@@ -43,6 +43,7 @@ const HELP: &str = "ShortPilot bot\n\n\
 ↩️ Reply vào video + góp ý → viết lại và dựng lại\n\n\
 /ideas – chủ đề hot, bấm số để làm\n\
 /auto – chạy tự động ngay (quét tin, làm video)\n\
+/batch 5 – tạo lô 5 video, gửi từng video để duyệt\n\
 /queue – video đang chờ đăng\n\
 /status – tình trạng\n\
 /auto_on – video tự động làm xong thì đăng luôn\n\
@@ -98,7 +99,7 @@ impl Engine {
         );
         let mut row1 =
             vec![json!({"text": "🚀 Đăng ngay", "callback_data": format!("pub:{}", p.id)})];
-        if !self.cfg.publish.times.is_empty() {
+        if self.cfg.publish.has_schedule() {
             row1.push(json!({"text": "🗓 Xếp lịch", "callback_data": format!("q:{}", p.id)}));
         }
         let buttons = json!([
@@ -119,12 +120,9 @@ impl Engine {
         let targets = self.ready_targets();
         let tg = self.telegram();
         if self.cfg.publish.auto && !targets.is_empty() {
-            if !self.cfg.publish.times.is_empty() {
+            if self.cfg.publish.has_schedule() {
                 if self.queue_post(id).is_ok() {
-                    let next = crate::publish::next_post(
-                        &self.cfg.publish.times,
-                        self.cfg.publish.jitter_minutes,
-                    );
+                    let next = crate::publish::next_post(&self.cfg.publish, &self.data_dir);
                     tracing::info!("Tự động: đã xếp lịch đăng ({next})");
                     if let (Some(tg), Ok(p)) = (tg, Project::load(&self.data_dir, id)) {
                         let t = p.script.map(|s| s.title).unwrap_or_default();
@@ -326,10 +324,7 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
                 let n = eng.queued().len();
                 tg.send_text(&format!(
                     "🗓 Đã xếp lịch (thứ {n} trong hàng chờ). Lượt đăng tới: {}",
-                    crate::publish::next_post(
-                        &eng.cfg.publish.times,
-                        eng.cfg.publish.jitter_minutes
-                    )
+                    crate::publish::next_post(&eng.cfg.publish, &eng.data_dir)
                 ))
                 .await?;
             }
@@ -516,6 +511,29 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
             )
             .await?;
         }
+        "/batch" | "/lo" => {
+            let n: usize = rest.parse().unwrap_or(0);
+            let eng = engine(&dir)?;
+            let n = if n == 0 {
+                eng.cfg.autopilot.per_run.max(1)
+            } else {
+                n.min(10)
+            };
+            tg.send_text(&format!("🎬 Đang tạo lô {n} video (quét tin, viết, dựng). Xong video nào mình gửi video đó.")).await?;
+            let d2 = dir.clone();
+            let v = runner
+                .run(
+                    format!("Tạo lô {n} video (Telegram)"),
+                    Box::pin(async move {
+                        let eng = engine(&d2)?;
+                        eng.autopilot_batch(Some(n), Some("review"))
+                            .await
+                            .map(|v| json!(v.len()))
+                    }),
+                )
+                .await?;
+            tg.send_text(&format!("✅ Xong lô {v} video.")).await?;
+        }
         "/auto" => {
             tg.send_text("🤖 Đang chạy tự động: quét tin, viết kịch bản, dựng video…")
                 .await?;
@@ -540,10 +558,7 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
                 format!(
                     "🗓 Hàng chờ ({}), lượt đăng tới {}:\n{}",
                     q.len(),
-                    crate::publish::next_post(
-                        &eng.cfg.publish.times,
-                        eng.cfg.publish.jitter_minutes
-                    ),
+                    crate::publish::next_post(&eng.cfg.publish, &eng.data_dir),
                     q.iter()
                         .enumerate()
                         .map(|(i, p)| format!(
@@ -583,7 +598,7 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
                 if c.autopilot.enabled { "bật" } else { "tắt" },
                 autopilot::next_run(&c.autopilot.times),
                 if c.publish.auto { "tự đăng" } else { "chờ duyệt" },
-                if c.publish.times.is_empty() { "-".into() } else { c.publish.times.join(", ") },
+                crate::publish::today_plan(&c.publish, &eng.data_dir).iter().map(|(t, d)| format!("{t}{}", if *d { "✓" } else { "" })).collect::<Vec<_>>().join(", "),
                 eng.queued().len(),
             ))
             .await?;

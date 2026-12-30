@@ -70,7 +70,7 @@ h1 { font-size: 28px; margin: 0 0 4px; }
 .small { font-size: 12px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
-input[type=text], input[type=password], input[type=number], select, textarea {
+input[type=text], input[type=password], input[type=number], input[type=time], select, textarea {
   padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); width: 100%;
 }
 select { width: auto; }
@@ -161,3 +161,21 @@ pre.log { background: var(--surface); border: 1px solid var(--border); border-ra
 details > summary { cursor: pointer; padding: 10px 0; color: var(--muted); font-weight: 500; }
 details[open] > summary { color: var(--text, inherit); }
 details ol { margin: 4px 0 10px; padding-left: 20px; }
+
+/* Trang Đăng bài */
+.pub-top { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; margin-bottom: 16px; }
+.pub-top .card { margin: 0; }
+.tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.tabs button.active { color: var(--text, inherit); border-bottom-color: var(--brand); }
+.post-row { display: flex; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-bottom: 8px; }
+.post-row img, .post-row .ph { width: 54px; height: 96px; object-fit: cover; border-radius: 6px; background: #111; flex: none; }
+.post-row .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.post-row .info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.post-row .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.slot { font-weight: 700; color: var(--brand-text); }
+.plan-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--brand-soft); margin: 2px 4px 2px 0; font-size: 13px; font-weight: 600; }
+.plan-chip.done { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); text-decoration: line-through; }
+@media (max-width: 1100px) { .pub-top { grid-template-columns: 1fr; } }
+input[type=time] { width: auto; color-scheme: light dark; }
+#pb-sched h3 { white-space: nowrap; }

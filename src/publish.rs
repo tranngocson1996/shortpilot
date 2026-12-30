@@ -1,7 +1,7 @@
 //! Đăng video lên Facebook Reels, YouTube Shorts, TikTok; xếp lịch đăng.
 use crate::config::Config;
 use crate::project::{Post, Project};
-use crate::{autopilot, facebook, tiktok, youtube, Engine};
+use crate::{facebook, tiktok, youtube, Engine};
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 
@@ -55,7 +55,7 @@ fn post_state_path(dir: &Path) -> std::path::PathBuf {
     dir.join("publish.json")
 }
 
-/// Độ lệch (phút) của 1 giờ đăng trong 1 ngày: cố định trong ngày (để biết trước), khác nhau mỗi ngày
+/// Độ lệch (phút) của 1 giờ đăng trong 1 ngày (chế độ giờ cố định): cố định trong ngày, khác nhau mỗi ngày
 pub fn jitter_offset(date: &str, slot: &str, jitter: u32) -> i64 {
     if jitter == 0 {
         return 0;
@@ -76,72 +76,222 @@ pub fn jitter_offset(date: &str, slot: &str, jitter: u32) -> i64 {
     }
 }
 
-/// Giờ đăng thực tế hôm nay của 1 mốc (phút trong ngày)
-fn effective(date: &str, slot: &str, jitter: u32) -> Option<i64> {
-    let t = chrono::NaiveTime::parse_from_str(slot.trim(), "%H:%M").ok()?;
+fn parse_hm(s: &str) -> Option<u32> {
     use chrono::Timelike;
-    let base = (t.hour() * 60 + t.minute()) as i64;
-    Some((base + jitter_offset(date, slot.trim(), jitter)).clamp(0, 1439))
+    let t = chrono::NaiveTime::parse_from_str(s.trim(), "%H:%M").ok()?;
+    Some(t.hour() * 60 + t.minute())
 }
 
-fn load_post_state(dir: &Path) -> autopilot::State {
+pub fn fmt_hm(m: u32) -> String {
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+/// Bốc `n` mốc phút trong [start, end) (giống PagePilot): chia khung thành n đoạn, mỗi đoạn lấy 1 điểm ngẫu nhiên
+/// cách mép ≥ gap/2 → 2 video liền nhau luôn cách ≥ gap mà vẫn rải tự nhiên; tránh phút tròn.
+pub fn random_slots(start: u32, end: u32, n: u32, gap: u32, rng: &mut impl rand::Rng) -> Vec<u32> {
+    if n == 0 || end <= start {
+        return vec![];
+    }
+    let span = end - start;
+    let n = n.min((span / (gap.max(1) + 1)).max(1));
+    let seg = span / n;
+    let margin = (gap / 2).min(seg.saturating_sub(1) / 2);
+    let mut out: Vec<u32> = (0..n)
+        .map(|i| {
+            let lo = start + i * seg + margin;
+            let hi = (start + (i + 1) * seg).saturating_sub(margin).max(lo + 1);
+            let mut m = rng.gen_range(lo..hi);
+            if m % 30 == 0 && m + 1 < hi {
+                m += 1 + rng.gen_range(0..(hi - m - 1).clamp(1, 13));
+            }
+            m
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PostState {
+    /// "YYYY-MM-DD HH:MM" các lượt đã đăng (hoặc đã qua)
+    #[serde(default)]
+    done: Vec<String>,
+    /// lịch từng ngày đã bốc (để mở lại app không bốc lại)
+    #[serde(default)]
+    plans: std::collections::BTreeMap<String, DayPlan>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct DayPlan {
+    sig: String,
+    times: Vec<String>,
+}
+
+fn load_post_state(dir: &Path) -> PostState {
     std::fs::read_to_string(post_state_path(dir))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-/// Giờ đăng đến hạn (đã cộng độ lệch ngẫu nhiên của ngày), trả về khoá "YYYY-MM-DD HH:MM" của mốc gốc
-pub fn post_due(times: &[String], jitter: u32, dir: &Path) -> Option<String> {
+fn save_post_state(dir: &Path, st: &PostState) {
+    let _ = std::fs::write(
+        post_state_path(dir),
+        serde_json::to_string_pretty(st).unwrap_or_default(),
+    );
+}
+
+fn signature(c: &crate::config::PublishCfg) -> String {
+    if c.schedule_mode == "fixed" {
+        format!("fixed:{}:{}", c.times.join(","), c.jitter_minutes)
+    } else {
+        format!(
+            "random:{}:{}-{}:{}",
+            c.per_day, c.window_start, c.window_end, c.min_gap_minutes
+        )
+    }
+}
+
+/// Lịch đăng (HH:MM, tăng dần) của 1 ngày. Bốc mới nếu chưa có hoặc cài đặt đã đổi; bốc giữa ngày hôm nay thì
+/// chỉ lấy phần khung giờ còn lại.
+pub fn plan_for(c: &crate::config::PublishCfg, dir: &Path, day: chrono::NaiveDate) -> Vec<String> {
     use chrono::Timelike;
+    let key = day.format("%Y-%m-%d").to_string();
+    let sig = signature(c);
+    let mut st = load_post_state(dir);
+    if let Some(p) = st.plans.get(&key).filter(|p| p.sig == sig) {
+        return p.times.clone();
+    }
+    let mins: Vec<u32> = if c.schedule_mode == "fixed" {
+        let mut v: Vec<u32> = c
+            .times
+            .iter()
+            .filter_map(|t| {
+                let m = parse_hm(t)? as i64 + jitter_offset(&key, t.trim(), c.jitter_minutes);
+                Some(m.clamp(0, 1439) as u32)
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    } else {
+        let (Some(mut start), Some(end)) = (parse_hm(&c.window_start), parse_hm(&c.window_end))
+        else {
+            return vec![];
+        };
+        let now = chrono::Local::now();
+        if day == now.date_naive() {
+            start = start.max(now.hour() * 60 + now.minute() + 5);
+        }
+        random_slots(
+            start,
+            end,
+            c.per_day,
+            c.min_gap_minutes,
+            &mut rand::thread_rng(),
+        )
+    };
+    let times: Vec<String> = mins.iter().map(|m| fmt_hm(*m)).collect();
+    st.plans.insert(
+        key.clone(),
+        DayPlan {
+            sig,
+            times: times.clone(),
+        },
+    );
+    // giữ lịch 10 ngày gần nhất
+    while st.plans.len() > 10 {
+        let k = st.plans.keys().next().cloned().unwrap_or_default();
+        st.plans.remove(&k);
+    }
+    save_post_state(dir, &st);
+    if c.schedule_mode != "fixed" && !times.is_empty() {
+        tracing::info!("Lịch đăng ngày {key}: {}", times.join(", "));
+    }
+    times
+}
+
+/// Giờ đăng đến hạn hôm nay (trễ tối đa 3 tiếng, phòng máy ngủ), trả về khoá "YYYY-MM-DD HH:MM"
+pub fn post_due(c: &crate::config::PublishCfg, dir: &Path) -> Option<String> {
+    use chrono::Timelike;
+    if !c.has_schedule() {
+        return None;
+    }
     let now = chrono::Local::now();
     let date = now.format("%Y-%m-%d").to_string();
-    let mins = (now.hour() * 60 + now.minute()) as i64;
+    let mins = now.hour() * 60 + now.minute();
+    let plan = plan_for(c, dir, now.date_naive());
     let st = load_post_state(dir);
-    times.iter().find_map(|t| {
-        let eff = effective(&date, t, jitter)?;
-        let key = format!("{date} {}", t.trim());
-        (mins >= eff && mins - eff <= 180 && !st.done.contains(&key)).then_some(key)
+    plan.iter().find_map(|t| {
+        let m = parse_hm(t)?;
+        let key = format!("{date} {t}");
+        (mins >= m && mins - m <= 180 && !st.done.contains(&key)).then_some(key)
     })
 }
 
-/// Lượt đăng kế tiếp (giờ thật sau khi lệch), để hiển thị
-pub fn next_post(times: &[String], jitter: u32) -> String {
+/// Các lượt đăng sắp tới (tối đa n): (nhãn ngày, giờ)
+pub fn upcoming(c: &crate::config::PublishCfg, dir: &Path, n: usize) -> Vec<(String, String)> {
     use chrono::Timelike;
-    let now = chrono::Local::now();
-    let fmt = |m: i64| format!("{:02}:{:02}", m / 60, m % 60);
-    let today = now.format("%Y-%m-%d").to_string();
-    let mins = (now.hour() * 60 + now.minute()) as i64;
-    let mut t: Vec<i64> = times
-        .iter()
-        .filter_map(|x| effective(&today, x, jitter))
-        .collect();
-    t.sort();
-    if let Some(m) = t.iter().find(|m| **m > mins) {
-        return format!("hôm nay {}", fmt(*m));
+    if !c.has_schedule() {
+        return vec![];
     }
-    let tomorrow = (now + chrono::Duration::days(1))
-        .format("%Y-%m-%d")
-        .to_string();
-    let mut t2: Vec<i64> = times
-        .iter()
-        .filter_map(|x| effective(&tomorrow, x, jitter))
-        .collect();
-    t2.sort();
-    t2.first()
-        .map(|m| format!("ngày mai {}", fmt(*m)))
-        .unwrap_or_else(|| "chưa đặt giờ".into())
+    let now = chrono::Local::now();
+    let mins = now.hour() * 60 + now.minute();
+    let st = load_post_state(dir);
+    let mut out = vec![];
+    for d in 0..7 {
+        let day = now.date_naive() + chrono::Duration::days(d);
+        let date = day.format("%Y-%m-%d").to_string();
+        let label = match d {
+            0 => "hôm nay".to_string(),
+            1 => "ngày mai".to_string(),
+            _ => day.format("%d/%m").to_string(),
+        };
+        for t in plan_for(c, dir, day) {
+            let past = d == 0 && parse_hm(&t).is_some_and(|m| m + 180 < mins);
+            if past || st.done.contains(&format!("{date} {t}")) {
+                continue;
+            }
+            out.push((label.clone(), t));
+            if out.len() >= n {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// Lượt đăng kế tiếp, để hiển thị
+pub fn next_post(c: &crate::config::PublishCfg, dir: &Path) -> String {
+    upcoming(c, dir, 1)
+        .first()
+        .map(|(d, t)| format!("{d} {t}"))
+        .unwrap_or_else(|| "chưa đặt lịch (chỉ đăng khi bấm)".into())
+}
+
+/// Lịch hôm nay kèm đã đăng chưa
+pub fn today_plan(c: &crate::config::PublishCfg, dir: &Path) -> Vec<(String, bool)> {
+    if !c.has_schedule() {
+        return vec![];
+    }
+    let now = chrono::Local::now();
+    let date = now.format("%Y-%m-%d").to_string();
+    let st = load_post_state(dir);
+    plan_for(c, dir, now.date_naive())
+        .into_iter()
+        .map(|t| {
+            let done = st.done.contains(&format!("{date} {t}"));
+            (t, done)
+        })
+        .collect()
 }
 
 pub fn mark_post_done(dir: &Path, key: &str) {
     let mut st = load_post_state(dir);
     st.done.push(key.to_string());
-    let keep = st.done.len().saturating_sub(60);
+    let keep = st.done.len().saturating_sub(100);
     st.done.drain(..keep);
-    let _ = std::fs::write(
-        post_state_path(dir),
-        serde_json::to_string_pretty(&st).unwrap_or_default(),
-    );
+    save_post_state(dir, &st);
 }
 
 impl Engine {
@@ -494,6 +644,19 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::script::Script;
+
+    #[test]
+    fn random_slots_spread_with_gap() {
+        let mut r = rand::thread_rng();
+        for _ in 0..50 {
+            let v = random_slots(8 * 60, 22 * 60, 3, 120, &mut r);
+            assert_eq!(v.len(), 3);
+            assert!(v.windows(2).all(|w| w[1] - w[0] >= 120));
+            assert!(v.iter().all(|m| (480..1320).contains(m)));
+        }
+        // khung hẹp: tự giảm số bài
+        assert!(random_slots(600, 700, 5, 60, &mut r).len() <= 2);
+    }
 
     #[test]
     fn jitter_is_stable_within_day_and_bounded() {

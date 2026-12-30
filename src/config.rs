@@ -128,7 +128,17 @@ pub struct PublishCfg {
     pub targets: Vec<String>,
     /// Video tự động làm xong thì đăng luôn, không chờ duyệt
     pub auto: bool,
-    /// Giờ đăng các video đã duyệt "Xếp lịch", ví dụ ["11:30", "20:00"]; trống = chỉ đăng khi bấm
+    /// "random" = mỗi ngày tự bốc `per_day` giờ ngẫu nhiên trong khung giờ (giống PagePilot)
+    /// "fixed" = đăng theo các giờ cố định trong `times` (có lệch ± `jitter_minutes`)
+    pub schedule_mode: String,
+    /// Số video đăng mỗi ngày (chế độ random); 0 = chỉ đăng khi bấm
+    pub per_day: u32,
+    /// Khung giờ đăng (chế độ random)
+    pub window_start: String,
+    pub window_end: String,
+    /// Hai video liền nhau cách nhau ít nhất (phút)
+    pub min_gap_minutes: u32,
+    /// Giờ đăng cố định (chế độ fixed), ví dụ ["11:30", "20:00"]
     pub times: Vec<String>,
     /// Kèm ảnh bìa tự tạo (Facebook, YouTube; TikTok: gắn vào khung cuối để chọn làm ảnh bìa)
     pub thumbnail: bool,
@@ -138,11 +148,27 @@ pub struct PublishCfg {
     pub stagger: bool,
 }
 
+impl PublishCfg {
+    /// Có lịch đăng tự động không (không thì chỉ đăng khi bấm)
+    pub fn has_schedule(&self) -> bool {
+        if self.schedule_mode == "fixed" {
+            !self.times.is_empty()
+        } else {
+            self.per_day > 0
+        }
+    }
+}
+
 impl Default for PublishCfg {
     fn default() -> Self {
         Self {
             targets: vec!["facebook".into(), "youtube".into(), "tiktok".into()],
             auto: false,
+            schedule_mode: "random".into(),
+            per_day: 2,
+            window_start: "08:00".into(),
+            window_end: "22:00".into(),
+            min_gap_minutes: 120,
             times: vec!["11:30".into(), "20:00".into()],
             thumbnail: true,
             jitter_minutes: 25,

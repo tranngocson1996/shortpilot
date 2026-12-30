@@ -638,6 +638,94 @@ fn queue_post(st: State<St>, id: String, on: bool) -> Result<Project, String> {
     }
 }
 
+/// Trang "Đăng bài": lịch hôm nay, hàng chờ (kèm giờ sẽ đăng), video chờ duyệt, đã đăng
+#[tauri::command]
+fn publish_overview(st: State<St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let c = &eng.cfg.publish;
+    let dir = &st.data_dir;
+    let item = |p: &Project| {
+        let thumb = p.dir(dir).join("thumb.jpg");
+        let cover = p.dir(dir).join("cover.jpg");
+        json!({
+            "id": p.id, "title": p.script.as_ref().map(|s| s.title.clone()).unwrap_or(p.topic.clone()),
+            "duration": p.duration, "posts": p.posts, "queued": p.queued, "auto": p.auto, "created": p.created,
+            "template": p.template,
+            "thumb": if thumb.exists() { Some(thumb) } else if cover.exists() { Some(cover) } else { None },
+        })
+    };
+    let all = Project::list(dir);
+    let has_video = |p: &Project| p.main_video().is_some();
+    let posted_ok = |p: &Project| p.posts.iter().any(|x| x.error.is_none());
+    let pending: Vec<Value> = all
+        .iter()
+        .filter(|p| has_video(p) && !posted_ok(p) && p.queued.is_none() && !p.rejected)
+        .map(item)
+        .collect();
+    let queue = eng.queued();
+    let slots = shortpilot::publish::upcoming(c, dir, queue.len().max(6));
+    let queue: Vec<Value> = queue
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut v = item(p);
+            v["slot"] = json!(slots.get(i).map(|(d, t)| format!("{d} {t}")));
+            v
+        })
+        .collect();
+    let mut posted: Vec<&Project> = all.iter().filter(|p| posted_ok(p)).collect();
+    let last = |p: &Project| {
+        p.posts
+            .iter()
+            .filter(|x| x.error.is_none())
+            .map(|x| x.at.clone())
+            .max()
+            .unwrap_or_default()
+    };
+    posted.sort_by_key(|p| std::cmp::Reverse(last(p)));
+    let posted: Vec<Value> = posted.into_iter().take(40).map(item).collect();
+    let connected: Vec<&str> = shortpilot::publish::PLATFORMS
+        .iter()
+        .map(|(k, _)| *k)
+        .filter(|k| eng.connected(k))
+        .collect();
+    Ok(json!({
+        "connected": connected,
+        "targets": eng.ready_targets(),
+        "telegram": eng.telegram().is_some(),
+        "today": shortpilot::publish::today_plan(c, dir).into_iter().map(|(t, d)| json!({"time": t, "done": d})).collect::<Vec<_>>(),
+        "upcoming": slots.iter().take(6).map(|(d, t)| format!("{d} {t}")).collect::<Vec<_>>(),
+        "next": shortpilot::publish::next_post(c, dir),
+        "pending": pending, "queue": queue, "posted": posted,
+        "rejected": all.iter().filter(|p| p.rejected).count(),
+    }))
+}
+
+/// Tạo lô N video (quét tin hot → viết → dựng). then: "queue" | "review" | "none"
+#[tauri::command]
+async fn batch_create(st: State<'_, St>, count: usize, then: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, &format!("Tạo lô {count} video"), async move {
+        let then = Some(then.as_str()).filter(|t| !t.is_empty());
+        eng.autopilot_batch(Some(count), then)
+            .await
+            .map(|v| json!(v.len()))
+            .map_err(err)
+    })
+    .await
+}
+
+/// Bỏ (không đăng) / lấy lại video
+#[tauri::command]
+fn reject_post(st: State<St>, id: String, on: bool) -> Result<(), String> {
+    let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
+    p.rejected = on;
+    if on {
+        p.queued = None;
+    }
+    p.save(&st.data_dir).map_err(err)
+}
+
 /// Tạo lại ảnh bìa (text trống = tự lấy chữ cảnh mở đầu)
 #[tauri::command]
 async fn make_thumb(st: State<'_, St>, id: String, text: String) -> Result<String, String> {
@@ -660,7 +748,7 @@ fn publish_status(st: State<St>) -> Result<Value, String> {
     Ok(json!({
         "connected": connected,
         "queue": eng.queued().iter().map(|p| json!({"id": p.id, "title": p.script.as_ref().map(|s| s.title.clone()).unwrap_or(p.topic.clone())})).collect::<Vec<_>>(),
-        "next": shortpilot::publish::next_post(&eng.cfg.publish.times, eng.cfg.publish.jitter_minutes),
+        "next": shortpilot::publish::next_post(&eng.cfg.publish, &st.data_dir),
         "telegram": eng.telegram().is_some(),
         "tiktok_redirect": shortpilot::tiktok::REDIRECT_URI,
     }))
@@ -675,11 +763,7 @@ fn spawn_scheduler(app: tauri::AppHandle) {
             let Ok(eng) = st.engine() else { continue };
             // giờ đăng: đăng video đầu hàng chờ
             if !st.is_busy() {
-                if let Some(key) = shortpilot::publish::post_due(
-                    &eng.cfg.publish.times,
-                    eng.cfg.publish.jitter_minutes,
-                    &st.data_dir,
-                ) {
+                if let Some(key) = shortpilot::publish::post_due(&eng.cfg.publish, &st.data_dir) {
                     shortpilot::publish::mark_post_done(&st.data_dir, &key);
                     if !eng.queued().is_empty() {
                         st.logs.note(&format!("Đến giờ đăng ({key})"));
@@ -939,6 +1023,9 @@ fn main() {
             send_telegram,
             queue_post,
             make_thumb,
+            publish_overview,
+            batch_create,
+            reject_post,
             publish_status
         ])
         .setup(|app| {

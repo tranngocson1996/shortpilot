@@ -12,6 +12,7 @@
     <button data-go="studio" class="active"><span class="ico" aria-hidden="true">✚</span>Tạo video</button>
     <button data-go="ideas"><span class="ico" aria-hidden="true">🔥</span>Ý tưởng hot</button>
     <button data-go="projects"><span class="ico" aria-hidden="true">▦</span>Dự án</button>
+    <button data-go="publish"><span class="ico" aria-hidden="true">📣</span>Đăng bài</button>
     <button data-go="log"><span class="ico" aria-hidden="true">≡</span>Nhật ký</button>
     <button data-go="settings"><span class="ico" aria-hidden="true">⚙</span>Cài đặt</button>
     <div class="spacer"></div>
@@ -77,6 +78,18 @@
     <section class="page wide" id="p-projects">
       <div class="head"><div><h1>Dự án</h1><div class="sub">Mọi video đã tạo. Bấm để mở, sửa và dựng lại.</div></div></div>
       <div class="grid-proj" id="proj-list"></div>
+    </section>
+
+    <!-- Đăng bài -->
+    <section class="page wide" id="p-publish">
+      <div class="head"><div><h1>Đăng bài</h1><div class="sub">Đăng ngay hoặc xếp lịch lên YouTube Shorts, Facebook Reels, TikTok. Tạo lô video để có sẵn hàng đăng mỗi ngày.</div></div>
+        <button class="btn" id="pb-refresh">Làm mới</button></div>
+      <div class="pub-top">
+        <div class="card" id="pb-sched"></div>
+        <div class="card" id="pb-batch"></div>
+      </div>
+      <div class="tabs" id="pb-tabs"></div>
+      <div id="pb-list"></div>
     </section>
 
     <!-- Nhật ký -->

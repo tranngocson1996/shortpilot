@@ -130,12 +130,22 @@ fn pick(ideas: Vec<Idea>, n: usize) -> Vec<Idea> {
 impl Engine {
     /// Một lượt tự động. Trả về các dự án đã tạo.
     pub async fn autopilot_run(&self) -> Result<Vec<Project>> {
+        self.autopilot_batch(None, None).await
+    }
+
+    /// Tạo lô video: `count` (mặc định theo Cài đặt), `then` = việc làm sau khi dựng xong mỗi video:
+    /// "queue" xếp lịch đăng luôn · "review" gửi Telegram chờ duyệt · "none" để duyệt trong app · None theo Cài đặt
+    pub async fn autopilot_batch(
+        &self,
+        count: Option<usize>,
+        then: Option<&str>,
+    ) -> Result<Vec<Project>> {
         let ap = self.cfg.autopilot.clone();
         let lang = if ap.language == "en" { "en" } else { "vi" };
         let seen: HashSet<String> = load_seen(&self.data_dir).into_keys().collect();
         tracing::info!("Tự động: quét nguồn (bỏ {} tin đã làm)", seen.len());
         let list = self.find_ideas_excluding(lang, &ap.hint, &seen).await?;
-        let chosen = pick(list.ideas, ap.per_run.clamp(1, 6));
+        let chosen = pick(list.ideas, count.unwrap_or(ap.per_run).clamp(1, 10));
         let mut out = vec![];
         for idea in chosen {
             let template = if idea.template == "repo_review" {
@@ -171,7 +181,20 @@ impl Engine {
                 p.auto = true;
                 p.save(&self.data_dir)?;
                 if p.status == "done" || !p.variants.is_empty() {
-                    self.after_auto_render(&p.id).await;
+                    match then {
+                        Some("queue") => {
+                            if self.queue_post(&p.id).is_ok() {
+                                tracing::info!("Đã xếp lịch đăng: {}", idea.title);
+                            }
+                        }
+                        Some("review") => {
+                            if let Err(e) = self.send_for_review(&p.id).await {
+                                tracing::warn!("Không gửi được qua Telegram: {e:#}");
+                            }
+                        }
+                        Some(_) => {}
+                        None => self.after_auto_render(&p.id).await,
+                    }
                 }
             }
             out.push(p);

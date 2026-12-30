@@ -185,6 +185,7 @@ impl Tg {
             {"command": "new", "description": "Làm video từ chủ đề: /new Docker là gì"},
             {"command": "ideas", "description": "Xem chủ đề hot, bấm số để làm video"},
             {"command": "auto", "description": "Chạy tự động ngay: quét tin và làm video"},
+            {"command": "batch", "description": "Tạo lô video: /batch 5"},
             {"command": "queue", "description": "Video đang xếp lịch đăng"},
             {"command": "status", "description": "Tình trạng app và kênh đăng"},
             {"command": "auto_on", "description": "Video tự động làm xong thì đăng luôn"},

@@ -94,6 +94,7 @@ function go(page) {
   $$("nav.sidebar button[data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "p-" + page));
   if (page === "projects") loadProjects();
+  if (page === "publish") loadPublish();
   if (page === "ideas") loadIdeas();
   if (page === "settings") invoke("get_settings").then((x) => { CFG = x.config; BEST = x.best_voice || {}; renderSettings(); });
   if (page === "log") pollLogs();
@@ -485,7 +486,7 @@ function publishCard(p) {
     return `<label class="inline" style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" data-pt="${k}" ${on && !ok && (CFG.publish?.targets || []).includes(k) ? "checked" : ""} ${on && !ok ? "" : "disabled"}>${l} <span style="flex:1"></span>${state}</label>`;
   }).join("");
   const errs = (p.posts || []).filter((x) => x.error).map((x) => `<div class="small" style="color:var(--danger);margin-top:4px">${esc(PLAT[x.platform])}: ${esc(x.error)}</div>`).join("");
-  const hasTimes = (CFG.publish?.times || []).length > 0;
+  const hasTimes = (CFG.publish?.schedule_mode === "fixed" ? (CFG.publish?.times || []).length : CFG.publish?.per_day) > 0;
   const notes = (p.posts || []).filter((x) => !x.error && x.note).map((x) => `<div class="small" style="color:var(--warning);margin-top:4px">${esc(PLAT[x.platform])}: ${esc(x.note)}</div>`).join("");
   const thumb = cur.thumb ? `<img src="${fileSrc(cur.thumb)}?v=${Date.now()}" alt="Ảnh bìa" style="width:96px;border-radius:8px;flex:none;cursor:zoom-in" id="pb-thumb">` : `<div class="muted small" style="width:96px;flex:none">Chưa có ảnh bìa</div>`;
   return `<div class="card" id="pub-card"><h3>Đăng lên</h3>${rows}${errs}${notes}
@@ -637,6 +638,103 @@ async function loadProjects() {
   };
 }
 
+// ---------------- Đăng bài ----------------
+let OV = null;
+let PB_TAB = "pending";
+const PER_DAY_OPTS = [0, 1, 2, 3, 4, 5, 6, 8, 10];
+async function loadPublish() {
+  try {
+    OV = await invoke("publish_overview");
+  } catch (e) {
+    return toast(String(e));
+  }
+  renderPublish();
+}
+function renderPublish() {
+  const c = CFG.publish;
+  const chips = Object.entries(PLAT_TAG).map(([k, [cls, l]]) => OV.connected.includes(k) ? `<span class="tag ${cls}">${l}</span>` : `<a href="#" class="tag neutral" data-go="settings" title="Chưa kết nối">${l} · chưa kết nối</a>`).join(" ");
+  const fixed = c.schedule_mode === "fixed";
+  const today = OV.today.length ? OV.today.map((x) => `<span class="plan-chip ${x.done ? "done" : ""}">${esc(x.time)}</span>`).join("") : `<span class="muted small">Không đăng theo lịch (chỉ khi bấm)</span>`;
+  $("#pb-sched").innerHTML = `<div class="row between"><h3 style="margin:0">Lịch đăng</h3><div class="row wrap" style="gap:4px">${chips}</div></div>
+    <div class="row wrap" style="margin-top:12px;gap:10px">
+      ${fixed ? `<span>Giờ cố định: <b>${esc((c.times || []).join(", ") || "—")}</b> (lệch ±${c.jitter_minutes}′)</span> <a href="#" data-go="settings" class="small">Sửa</a>` : `
+      <label class="inline">Mỗi ngày đăng <select id="pb-perday">${PER_DAY_OPTS.map((n) => `<option value="${n}" ${n === c.per_day ? "selected" : ""}>${n === 0 ? "0 (chỉ khi bấm)" : n + " video"}</option>`).join("")}</select></label>
+      <label class="inline">từ <input type="time" id="pb-ws" value="${esc(c.window_start)}"></label>
+      <label class="inline">đến <input type="time" id="pb-we" value="${esc(c.window_end)}"></label>`}
+    </div>
+    <div style="margin-top:10px">Hôm nay: ${today}</div>
+    <div class="muted small" style="margin-top:6px">Lượt tới: <b>${esc(OV.next)}</b> · ${fixed ? "giờ cố định" : "giờ ngẫu nhiên mỗi ngày, lẻ phút, cách nhau ≥ " + c.min_gap_minutes + " phút"} · các kênh đăng cách nhau vài phút</div>
+    <label class="inline small" style="margin-top:8px"><input type="checkbox" id="pb-auto" ${c.auto ? "checked" : ""}>Video tự động làm xong thì tự xếp lịch đăng (không chờ duyệt)</label>`;
+  $("#pb-batch").innerHTML = `<h3 style="margin-top:0">Tạo lô video</h3>
+    <div class="row wrap" style="gap:10px">
+      <label class="inline">Tạo <select id="pb-n">${[1, 2, 3, 4, 5, 6, 8, 10].map((n) => `<option value="${n}" ${n === (CFG.autopilot.per_run || 3) ? "selected" : ""}>${n} video</option>`).join("")}</select></label>
+      <label class="inline">Xong thì <select id="pb-then">
+        <option value="queue">xếp lịch đăng luôn</option>
+        <option value="review" ${OV.telegram ? "" : "disabled"}>gửi Telegram để duyệt</option>
+        <option value="none">để tôi duyệt ở đây</option></select></label>
+    </div>
+    <button class="btn primary" id="pb-go" style="margin-top:10px">Tạo lô video</button>
+    <div class="muted small" style="margin-top:8px">App quét tin hot + repo GitHub mới, AI chọn chủ đề, viết kịch bản và dựng từng video (mỗi video ~1–3 phút). Ngôn ngữ, thể loại theo <a href="#" data-go="settings">Cài đặt → Tự động</a>.</div>`;
+  const tabs = [["pending", "Chờ duyệt", OV.pending], ["queue", "Hàng chờ đăng", OV.queue], ["posted", "Đã đăng", OV.posted]];
+  $("#pb-tabs").innerHTML = tabs.map(([k, l, a]) => `<button data-tab="${k}" class="${PB_TAB === k ? "active" : ""}">${l} (${a.length})</button>`).join("");
+  const list = { pending: OV.pending, queue: OV.queue, posted: OV.posted }[PB_TAB];
+  const empty = { pending: "Không có video nào chờ duyệt. Tạo lô video hoặc làm video ở mục Tạo video.", queue: "Hàng chờ trống. Bấm “Xếp lịch” ở video chờ duyệt.", posted: "Chưa đăng video nào." }[PB_TAB];
+  const can = OV.targets.length > 0;
+  $("#pb-list").innerHTML = list.length
+    ? list.map((p) => {
+        const img = p.thumb ? `<img src="${fileSrc(p.thumb)}" alt="">` : `<div class="ph"></div>`;
+        const meta = `${p.duration ? p.duration.toFixed(0) + "s · " : ""}${esc((p.created || "").slice(0, 16).replace("T", " "))}${p.auto ? " · 🤖 tự động" : ""}`;
+        const acts =
+          PB_TAB === "pending"
+            ? `<button class="btn primary" data-pact="now" ${can ? "" : "disabled title='Chưa kết nối kênh nào'"}>🚀 Đăng ngay</button><button class="btn" data-pact="queue">🗓 Xếp lịch</button><button class="btn" data-pact="open">Mở</button><button class="btn danger" data-pact="reject" title="Bỏ, không đăng">Bỏ</button>`
+            : PB_TAB === "queue"
+            ? `<button class="btn primary" data-pact="now" ${can ? "" : "disabled"}>🚀 Đăng ngay</button><button class="btn" data-pact="unqueue">Bỏ xếp lịch</button><button class="btn" data-pact="open">Mở</button>`
+            : `<button class="btn" data-pact="open">Mở</button>`;
+        return `<div class="post-row" data-id="${esc(p.id)}">${img}<div class="info"><b title="${esc(p.title)}">${esc(p.title)}</b><span class="muted small">${meta}</span>${PB_TAB === "queue" ? `<span class="slot">⏰ ${esc(p.slot || "chờ thêm lượt")}</span>` : ""}${postTags({ posts: p.posts })}</div><div class="acts">${acts}</div></div>`;
+      }).join("")
+    : `<div class="muted" style="padding:20px 4px">${empty}</div>`;
+  if (!can && PB_TAB !== "posted") $("#pb-list").insertAdjacentHTML("afterbegin", `<div class="card" style="border-color:var(--warning)">Chưa kết nối kênh đăng nào. Vào <a href="#" data-go="settings">Cài đặt → Kênh đăng</a> để kết nối YouTube / Page / TikTok.</div>`);
+  bindPublishPage();
+}
+function bindPublishPage() {
+  const save = async () => {
+    await invoke("save_settings", { config: CFG });
+    loadPublish();
+  };
+  $("#pb-perday") && ($("#pb-perday").onchange = (e) => { CFG.publish.per_day = +e.target.value; save(); });
+  $("#pb-ws") && ($("#pb-ws").onchange = (e) => { CFG.publish.window_start = e.target.value; save(); });
+  $("#pb-we") && ($("#pb-we").onchange = (e) => { CFG.publish.window_end = e.target.value; save(); });
+  $("#pb-auto").onchange = (e) => { CFG.publish.auto = e.target.checked; save(); };
+  $("#pb-go").onclick = async () => {
+    const count = +$("#pb-n").value;
+    const then = $("#pb-then").value;
+    toast(`Bắt đầu tạo lô ${count} video, xem tiến độ ở thanh dưới`);
+    try {
+      await call("batch_create", { count, then }, (n) => `Xong lô ${n} video`);
+    } finally {
+      PB_TAB = then === "queue" ? "queue" : "pending";
+      loadPublish();
+    }
+  };
+  $$("#pb-tabs [data-tab]").forEach((b) => (b.onclick = () => { PB_TAB = b.dataset.tab; renderPublish(); }));
+  $("#pb-list").onclick = async (e) => {
+    const b = e.target.closest("[data-pact]");
+    if (!b) return;
+    const id = b.closest(".post-row").dataset.id;
+    const a = b.dataset.pact;
+    if (a === "open") return openProject(id);
+    if (a === "now") {
+      if (!confirm(`Đăng ngay lên ${OV.targets.map((t) => PLAT_TAG[t]?.[1] || t).join(", ")}?`)) return;
+      try { await call("publish", { id, targets: OV.targets }, "Đã đăng"); } catch (_) {}
+    }
+    if (a === "queue") await call("queue_post", { id, on: true }, "Đã xếp lịch");
+    if (a === "unqueue") await call("queue_post", { id, on: false }, "Đã bỏ khỏi lịch");
+    if (a === "reject") await call("reject_post", { id, on: true }, "Đã bỏ video");
+    loadPublish();
+  };
+}
+$("#pb-refresh").onclick = loadPublish;
+
 // ---------------- Nhật ký ----------------
 async function pollLogs() {
   if (!$("#p-log").classList.contains("active")) return;
@@ -774,7 +872,7 @@ async function renderSettings() {
     <h2>Tự động (như PagePilot)</h2><div class="card">
       ${field("Bật tự động", "autopilot.enabled", "checkbox", { help: "Đến giờ app tự quét nguồn tin, bỏ tin đã làm, AI chọn chủ đề (trộn repo GitHub + tin công nghệ), viết kịch bản và dựng video. Đóng cửa sổ app vẫn chạy ở khay hệ thống." })}
       <div class="field"><label>Giờ chạy mỗi ngày</label><div><input type="text" id="ap-times" value="${esc((CFG.autopilot?.times || []).join(", "))}" placeholder="07:00, 19:00"></div></div>
-      ${field("Số video mỗi lượt", "autopilot.per_run", "number", { min: 1, max: 6 })}
+      ${field("Số video mỗi lượt", "autopilot.per_run", "number", { min: 1, max: 10 })}
       ${field("Dựng video luôn", "autopilot.render", "checkbox", { help: "Tắt thì chỉ viết kịch bản để bạn sửa rồi dựng" })}
       ${field("Dựng 3 bản hook A/B/C", "autopilot.ab", "checkbox")}
       ${field("Ngôn ngữ video", "autopilot.language", "select", { options: [["vi", "Tiếng Việt (giọng nam NamMinh)"], ["en", "English (giọng nam Mỹ Andrew)"]] })}
@@ -866,8 +964,14 @@ function channelsHtml() {
 
     <h2>Đăng bài</h2><div class="card">
       <div class="field"><label>Kênh đăng mặc định</label><div class="row wrap">${Object.entries(PLAT).map(([k, l]) => `<label class="inline"><input type="checkbox" data-tgt="${k}" ${(c.publish.targets || []).includes(k) ? "checked" : ""}>${l}</label>`).join("")}</div></div>
-      <div class="field"><label>Giờ đăng</label><div><input type="text" id="pub-times" value="${esc((c.publish.times || []).join(", "))}" placeholder="11:30, 20:00"></div><div class="help">Video bấm "Xếp lịch" (trong app hoặc Telegram) sẽ lần lượt được đăng vào các giờ này. Trống = chỉ đăng khi bấm "Đăng ngay".</div></div>
-      ${field("Lệch giờ ngẫu nhiên", "publish.jitter_minutes", "select", { options: [[0, "Không lệch (đúng giờ)"], [10, "± 10 phút"], [25, "± 25 phút"], [45, "± 45 phút"], [75, "± 75 phút"]], help: "Mỗi ngày mỗi giờ đăng lệch đi một ít và không rơi vào phút tròn (vd 11:30 → hôm nay 11:13, mai 11:52), cho giống người đăng tay." })}
+      ${field("Kiểu lịch đăng", "publish.schedule_mode", "select", { options: [["random", "Số bài mỗi ngày, giờ ngẫu nhiên (giống PagePilot)"], ["fixed", "Giờ cố định"]] })}
+      ${c.publish.schedule_mode === "fixed" ? `
+      <div class="field"><label>Giờ đăng</label><div><input type="text" id="pub-times" value="${esc((c.publish.times || []).join(", "))}" placeholder="11:30, 20:00"></div><div class="help">Video “Xếp lịch” lần lượt được đăng vào các giờ này.</div></div>
+      ${field("Lệch giờ ngẫu nhiên", "publish.jitter_minutes", "select", { options: [[0, "Không lệch (đúng giờ)"], [10, "± 10 phút"], [25, "± 25 phút"], [45, "± 45 phút"], [75, "± 75 phút"]], help: "Mỗi ngày mỗi giờ lệch một ít, không rơi vào phút tròn." })}` : `
+      ${field("Số video mỗi ngày", "publish.per_day", "select", { options: PER_DAY_OPTS.map((n) => [n, n === 0 ? "0 (chỉ đăng khi bấm)" : n + " video"]) })}
+      ${field("Khung giờ từ", "publish.window_start", "time")}
+      ${field("đến", "publish.window_end", "time")}
+      ${field("Cách nhau ít nhất", "publish.min_gap_minutes", "select", { options: [[60, "1 tiếng"], [90, "1,5 tiếng"], [120, "2 tiếng"], [180, "3 tiếng"], [240, "4 tiếng"]], help: "Mỗi ngày app tự bốc giờ ngẫu nhiên trong khung, lẻ phút, cách nhau ít nhất chừng này. Video trong hàng chờ được đăng lần lượt vào các giờ đó." })}`}
       ${field("Đăng cách quãng giữa các kênh", "publish.stagger", "checkbox", { help: "Đăng theo lịch / tự động: YouTube, Page, TikTok lần lượt theo thứ tự ngẫu nhiên, cách nhau 1–4 phút. Bấm “Đăng ngay” thì vẫn đăng liền." })}
       <div class="field"><label>Lượt đăng tới</label><div class="small">${esc(PUB.next || "—")}</div></div>
       ${field("Tự đăng video tự động", "publish.auto", "checkbox", { help: "Bật: video do chế độ tự động làm xong sẽ tự xếp lịch đăng (hoặc đăng luôn nếu không đặt giờ), không chờ duyệt. Tắt: gửi qua Telegram để bạn duyệt." })}
@@ -939,11 +1043,13 @@ function bindChannels() {
     CFG.publish.targets = $$("[data-tgt]:checked").map((x) => x.dataset.tgt);
     saveCfg();
   }));
-  $("#pub-times").oninput = (e) => {
+  const sm = $('[data-p="publish.schedule_mode"]');
+  sm && sm.addEventListener("change", () => setTimeout(renderSettings, 50));
+  $("#pub-times") && ($("#pub-times").oninput = (e) => {
     e.stopPropagation();
     CFG.publish.times = e.target.value.split(/[,\s]+/).map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}$/.test(x));
     saveCfg();
-  };
+  });
   // đổi cách đăng TikTok thì hiện/ẩn ô quyền xem
   const mode = $('[data-p="tiktok.mode"]');
   mode && mode.addEventListener("change", () => setTimeout(renderSettings, 50));
@@ -995,7 +1101,7 @@ function bindSettings() {
       let v = el.type === "checkbox" ? el.checked : el.value;
       if (el.dataset.p === "voice.rate") v = rateStr(+v);
       else if (el.type === "number" || el.type === "range") v = +v;
-      else if (el.dataset.p === "video.target_seconds" || el.dataset.p === "publish.jitter_minutes") v = +v;
+      else if (["video.target_seconds", "publish.jitter_minutes", "publish.per_day", "publish.min_gap_minutes"].includes(el.dataset.p)) v = +v;
       setPath(CFG, el.dataset.p, v);
       const show = $(`[data-show="${el.dataset.p}"]`);
       if (show) show.textContent = /volume$/.test(el.dataset.p) ? Math.round(v * 100) + "%" : v;
