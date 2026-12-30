@@ -19,8 +19,18 @@ pub struct Browser {
 impl Browser {
     /// Mở trình duyệt ẩn và nối vào tab đầu tiên
     pub async fn launch(bin: &Path, work: &Path) -> Result<Self> {
-        let profile = work.join(format!("cdp-profile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&profile);
+        // Mỗi lần mở một thư mục hồ sơ mới: dựng video review repo mở trình duyệt 2 lần liền nhau, dùng chung
+        // thư mục thì lần sau đọc nhầm cổng DevTools của trình duyệt cũ đang tắt dở ("không thấy tab", "Failed to fetch").
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or_default();
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let profile = work.join(format!(
+            "cdp-profile-{}-{stamp}-{seq}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&profile)?;
         let mut cmd = tokio::process::Command::new(bin);
         cmd.args([
@@ -66,18 +76,27 @@ impl Browser {
         if port == 0 {
             bail!("trình duyệt không mở cổng DevTools");
         }
-        let list: Value = reqwest::get(format!("http://127.0.0.1:{port}/json/list"))
-            .await?
-            .json()
-            .await?;
-        let url = list
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|t| t["type"] == "page")
-            .and_then(|t| t["webSocketDebuggerUrl"].as_str())
-            .ok_or_else(|| anyhow!("không thấy tab"))?
-            .to_string();
+        // tab có thể xuất hiện muộn hơn cổng DevTools một chút (máy đang bận) → hỏi lại tối đa ~10 giây
+        let mut url = String::new();
+        for _ in 0..100 {
+            if let Ok(resp) = reqwest::get(format!("http://127.0.0.1:{port}/json/list")).await {
+                let list: Value = resp.json().await.unwrap_or(Value::Null);
+                if let Some(u) = list
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|t| t["type"] == "page")
+                    .and_then(|t| t["webSocketDebuggerUrl"].as_str())
+                {
+                    url = u.to_string();
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if url.is_empty() {
+            bail!("trình duyệt không mở được tab");
+        }
         let (ws, _) = tokio_tungstenite::connect_async(url).await?;
         Ok(Self {
             child,
@@ -138,7 +157,14 @@ impl Browser {
 
     pub async fn close(mut self) {
         let _ = self.call("Browser.close", json!({})).await;
+        // chờ trình duyệt tự thoát rồi mới dọn: đang tắt dở thì Windows còn khoá file trong thư mục hồ sơ
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
         let _ = self.child.kill().await;
-        let _ = std::fs::remove_dir_all(&self.profile);
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(&self.profile).is_ok() || !self.profile.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 }
