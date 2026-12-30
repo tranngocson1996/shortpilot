@@ -417,7 +417,10 @@ mod tests {
             ..Default::default()
         };
         fix_commands(&mut sc, md);
-        assert_eq!(sc.scenes[0].items, vec!["$ claude plugin install tool@tool"]);
+        assert_eq!(
+            sc.scenes[0].items,
+            vec!["$ claude plugin install tool@tool"]
+        );
     }
 
     #[test]

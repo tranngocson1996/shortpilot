@@ -36,7 +36,10 @@ pub struct Track {
 /// Nhóm không khí và lúc nên dùng
 pub const MOODS: [(&str, &str); 8] = [
     ("tech", "công nghệ, hướng dẫn, giải thích, review repo"),
-    ("news", "tin ra mắt, cập nhật sản phẩm; KHÔNG dùng cho tin sự cố, tấn công"),
+    (
+        "news",
+        "tin ra mắt, cập nhật sản phẩm; KHÔNG dùng cho tin sự cố, tấn công",
+    ),
     ("upbeat", "vui tươi, tích cực, mẹo hay, thành công"),
     ("funny", "hài, trêu đùa, tình huống dở khóc dở cười"),
     ("calm", "nhẹ, thư giãn, kể chuyện chậm"),
@@ -181,8 +184,16 @@ fn guess_mood(template: &str, sc: &Script) -> &'static str {
         .to_lowercase();
     let has = |ws: &[&str]| ws.iter().filter(|w| text.contains(**w)).count() >= 2;
     if has(&[
-        "hack", "tấn công", "mã độc", "lộ dữ liệu", "lừa đảo", "bảo mật", "rò rỉ", "malware",
-        "attack", "breach",
+        "hack",
+        "tấn công",
+        "mã độc",
+        "lộ dữ liệu",
+        "lừa đảo",
+        "bảo mật",
+        "rò rỉ",
+        "malware",
+        "attack",
+        "breach",
     ]) {
         return "tense";
     }
@@ -219,7 +230,12 @@ struct Choice {
 
 impl Engine {
     /// Hỏi AI chọn trong danh sách (mã, mô tả)
-    async fn ask_music(&self, p: &Project, sc: &Script, list: &[(String, String)]) -> Result<Choice> {
+    async fn ask_music(
+        &self,
+        p: &Project,
+        sc: &Script,
+        list: &[(String, String)],
+    ) -> Result<Choice> {
         let story: String = sc
             .scenes
             .iter()
@@ -331,7 +347,11 @@ impl Engine {
             key,
         };
         if path.is_file() {
-            return Ok(Some(own(&path, "File bạn chọn trong Cài đặt", String::new())));
+            return Ok(Some(own(
+                &path,
+                "File bạn chọn trong Cài đặt",
+                String::new(),
+            )));
         }
         if !path.is_dir() {
             bail!("không thấy {set}");
@@ -358,9 +378,15 @@ impl Engine {
             .enumerate()
             .map(|(i, f)| (format!("f{}", i + 1), stem(f)))
             .collect();
-        tracing::info!("AI đang chọn nhạc trong thư mục của bạn ({} bài)", list.len());
+        tracing::info!(
+            "AI đang chọn nhạc trong thư mục của bạn ({} bài)",
+            list.len()
+        );
         let (i, why) = match self.ask_music(p, sc, &list).await {
-            Ok(c) => (list.iter().position(|x| x.0 == c.ids[0]).unwrap_or(0), c.why),
+            Ok(c) => (
+                list.iter().position(|x| x.0 == c.ids[0]).unwrap_or(0),
+                c.why,
+            ),
             Err(e) => {
                 tracing::warn!("AI chưa chọn được nhạc, lấy ngẫu nhiên: {e:#}");
                 (

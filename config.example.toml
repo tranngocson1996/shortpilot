@@ -40,6 +40,29 @@ prefer_video = true
 [tools]
 ffmpeg = ""                      # trống = tự tìm
 
+# Đăng bài (kết nối trong app: Cài đặt → Kênh đăng)
+[publish]
+targets = ["facebook", "youtube", "tiktok"]
+auto = false                     # true = video tự động làm xong thì đăng luôn, không chờ duyệt
+times = ["11:30", "20:00"]       # giờ đăng các video đã bấm "Xếp lịch"
+
+[facebook]
+page_id = ""
+graph_version = "v24.0"
+
+[youtube]
+client_id = ""                   # OAuth client (Desktop app) trong Google Cloud Console
+privacy = "public"
+category_id = "28"               # Khoa học & Công nghệ
+
+[tiktok]
+client_key = ""
+mode = "inbox"                   # inbox = vào hộp nháp TikTok để bạn bấm đăng · direct = đăng thẳng
+privacy = "SELF_ONLY"
+
+[telegram]
+chat_id = 0
+
 [secrets]
 anthropic_api_key = ""
 pexels_api_key = ""

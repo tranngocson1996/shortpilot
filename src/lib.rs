@@ -1,19 +1,23 @@
 //! ShortPilot: sản xuất video ngắn bằng AI. Thư viện dùng chung cho CLI và app desktop.
 pub mod autopilot;
-pub mod cdp;
 pub mod bambu;
+pub mod bot;
+pub mod cdp;
 pub mod claude;
 pub mod config;
 pub mod edge_drm;
 pub mod eleven;
+pub mod facebook;
 pub mod ffmpeg;
 pub mod google_tts;
 pub mod icons;
 pub mod ideas;
 pub mod llm;
 pub mod music;
+pub mod oauth;
 pub mod pipeline;
 pub mod project;
+pub mod publish;
 pub mod repo;
 pub mod scene;
 pub mod script;
@@ -22,8 +26,11 @@ pub mod sources;
 pub mod stick;
 pub mod stock;
 pub mod systts;
+pub mod telegram;
+pub mod tiktok;
 pub mod toon;
 pub mod tts;
+pub mod youtube;
 
 use anyhow::Result;
 use config::Config;

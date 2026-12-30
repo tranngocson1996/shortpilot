@@ -57,6 +57,46 @@ pub struct Project {
     pub duration: f64,
     #[serde(default)]
     pub error: Option<String>,
+    /// Các lần đăng lên mạng xã hội
+    #[serde(default)]
+    pub posts: Vec<Post>,
+    /// Đã duyệt, chờ đến giờ đăng (thời điểm xếp lịch, RFC3339)
+    #[serde(default)]
+    pub queued: Option<String>,
+    /// Tin nhắn Telegram chứa video chờ duyệt (reply vào đó = yêu cầu sửa)
+    #[serde(default)]
+    pub tg_msg: Option<i64>,
+    /// Đã bỏ (không đăng)
+    #[serde(default)]
+    pub rejected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Post {
+    /// facebook | youtube | tiktok
+    pub platform: String,
+    pub id: String,
+    pub url: String,
+    pub at: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl Project {
+    /// Đã đăng thành công lên nền tảng này chưa
+    pub fn posted_to(&self, platform: &str) -> Option<&Post> {
+        self.posts
+            .iter()
+            .find(|p| p.platform == platform && p.error.is_none())
+    }
+
+    /// Video sẽ đăng: bản chính, không có thì bản hook A
+    pub fn main_video(&self) -> Option<String> {
+        self.video
+            .clone()
+            .filter(|v| std::path::Path::new(v).exists())
+            .or_else(|| self.variants.first().map(|v| v.video.clone()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

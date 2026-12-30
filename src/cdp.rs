@@ -27,10 +27,7 @@ impl Browser {
             .map(|d| d.as_millis())
             .unwrap_or_default();
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let profile = work.join(format!(
-            "cdp-profile-{}-{stamp}-{seq}",
-            std::process::id()
-        ));
+        let profile = work.join(format!("cdp-profile-{}-{stamp}-{seq}", std::process::id()));
         std::fs::create_dir_all(&profile)?;
         let mut cmd = tokio::process::Command::new(bin);
         cmd.args([

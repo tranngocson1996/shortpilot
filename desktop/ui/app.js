@@ -80,12 +80,17 @@ function go(page) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "p-" + page));
   if (page === "projects") loadProjects();
   if (page === "ideas") loadIdeas();
-  if (page === "settings") renderSettings();
+  if (page === "settings") invoke("get_settings").then((x) => { CFG = x.config; renderSettings(); });
   if (page === "log") pollLogs();
 }
 document.addEventListener("click", (e) => {
   const g = e.target.closest("[data-go]");
   if (g) go(g.dataset.go);
+  const x = e.target.closest("[data-ext]");
+  if (x) {
+    e.preventDefault();
+    T.opener.openUrl(x.dataset.ext);
+  }
 });
 
 // ---------------- Thanh tác vụ ----------------
@@ -141,8 +146,11 @@ $("#st-new").onclick = () => {
   $("#side-info").innerHTML = "";
 };
 
+let PUB = { connected: [], queue: [], telegram: false };
+const loadPub = () => invoke("publish_status").then((x) => (PUB = x)).catch(() => {});
 async function openProject(id) {
   cur = await call("get_project", { id });
+  await loadPub();
   if (cur.project.auto && !cur.project.reviewed) invoke("mark_reviewed", { id }).catch(() => {});
   go("studio");
   $("#idea").style.display = "none";
@@ -438,12 +446,60 @@ function renderSide() {
     ${p.status === "done" ? `<div class="row wrap" style="margin-bottom:12px"><button class="btn" id="sd-open">Mở video</button><button class="btn" id="sd-dir">Mở thư mục</button></div>` : ""}
     ${p.status === "done" && p.music_pick ? `<div class="card"><h3>Nhạc nền</h3><div>${esc(p.music_pick.title)}${p.music_pick.artist ? " — " + esc(p.music_pick.artist) : ""}</div><div class="muted small" style="margin-top:6px">${esc(p.music_pick.why)}${p.music_pick.free ? "<br>Nhạc CC0 (FreePD): dùng được cho video kiếm tiền, không cần ghi nguồn." : ""}</div></div>` : ""}
     ${(p.variants || []).length ? `<div class="card"><h3>Bản thử hook</h3><div class="row wrap">${p.variants.map((v) => `<button class="btn" data-vid="${esc(v.video)}">Bản ${v.label} · ${HOOK_LABEL[v.style] || ""}</button>`).join("")}${p.hooks_reel ? `<button class="btn" data-vid="${esc(p.hooks_reel)}">So sánh 3 hook</button>` : ""}</div><div class="muted small" style="margin-top:8px">Đăng 3 bản (hoặc video so sánh) rồi xem bản nào giữ người xem lâu nhất ở 3 giây đầu.</div></div>` : ""}
+    ${p.status === "done" || (p.variants || []).length ? publishCard(p) : ""}
     ${post ? `<div class="card"><div class="row between"><h3 style="margin:0">Nội dung đăng</h3><button class="btn icon" id="sd-copy">Sao chép</button></div><div class="post" style="margin-top:8px">${esc(post)}</div></div>` : ""}
     <div class="muted small">Đăng lên TikTok/Reels: nhớ bật nhãn "Nội dung do AI tạo" nếu dùng hình người hoặc cảnh trông như thật.</div>`;
   $$("[data-vid]").forEach((b) => (b.onclick = () => ($("#phone").innerHTML = `<video controls autoplay playsinline src="${fileSrc(b.dataset.vid)}?v=${Date.now()}"></video>`)));
   $("#sd-copy") && ($("#sd-copy").onclick = () => navigator.clipboard.writeText(post).then(() => toast("Đã sao chép")));
   $("#sd-open") && ($("#sd-open").onclick = () => T.opener.openPath(p.video));
   $("#sd-dir") && ($("#sd-dir").onclick = () => T.opener.revealItemInDir(p.video));
+  bindPublish(p);
+}
+
+const PLAT = { facebook: "Facebook Reels", youtube: "YouTube Shorts", tiktok: "TikTok" };
+function publishCard(p) {
+  const posted = (k) => (p.posts || []).find((x) => x.platform === k && !x.error);
+  const failed = (k) => (p.posts || []).find((x) => x.platform === k && x.error);
+  const rows = Object.entries(PLAT).map(([k, l]) => {
+    const on = PUB.connected.includes(k);
+    const ok = posted(k);
+    const bad = failed(k);
+    const state = ok
+      ? `<span class="tag ok">Đã đăng</span>${ok.url ? ` <a href="#" data-ext="${esc(ok.url)}" class="small">Xem ↗</a>` : ` <span class="small muted">trong hộp nháp TikTok</span>`}`
+      : bad ? `<span class="tag err" title="${esc(bad.error)}">Lỗi</span>` : on ? "" : `<a href="#" data-go="settings" class="small">Chưa kết nối</a>`;
+    return `<label class="inline" style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" data-pt="${k}" ${on && !ok && (CFG.publish?.targets || []).includes(k) ? "checked" : ""} ${on && !ok ? "" : "disabled"}>${l} <span style="flex:1"></span>${state}</label>`;
+  }).join("");
+  const errs = (p.posts || []).filter((x) => x.error).map((x) => `<div class="small" style="color:var(--danger);margin-top:4px">${esc(PLAT[x.platform])}: ${esc(x.error)}</div>`).join("");
+  const hasTimes = (CFG.publish?.times || []).length > 0;
+  return `<div class="card" id="pub-card"><h3>Đăng lên</h3>${rows}${errs}
+    <div class="row wrap" style="margin-top:10px">
+      <button class="btn primary" id="pb-go" ${PUB.connected.length ? "" : "disabled"}>Đăng ngay</button>
+      ${hasTimes ? `<button class="btn" id="pb-queue">${p.queued ? "Bỏ xếp lịch" : "Xếp lịch"}</button>` : ""}
+      <button class="btn" id="pb-tg" ${PUB.telegram ? "" : `disabled title="Chưa kết nối Telegram"`}>Gửi Telegram</button>
+    </div>
+    ${p.queued ? `<div class="muted small" style="margin-top:6px">🗓 Đang chờ đăng, lượt tới ${esc(PUB.next)}</div>` : ""}
+    ${PUB.connected.length ? "" : `<div class="muted small" style="margin-top:6px">Kết nối Facebook / YouTube / TikTok trong <a href="#" data-go="settings">Cài đặt → Kênh đăng</a>.</div>`}
+  </div>`;
+}
+function bindPublish(p) {
+  $("#pb-go") && ($("#pb-go").onclick = async () => {
+    const targets = $$("[data-pt]:checked").map((x) => x.dataset.pt);
+    if (!targets.length) return toast("Chọn ít nhất 1 kênh");
+    try {
+      cur.project = await call("publish", { id: p.id, targets }, "Đã đăng");
+    } catch (e) {
+      cur = await invoke("get_project", { id: p.id });
+    }
+    renderSide();
+  });
+  $("#pb-queue") && ($("#pb-queue").onclick = async () => {
+    cur.project = await call("queue_post", { id: p.id, on: !p.queued }, p.queued ? "Đã bỏ khỏi lịch" : "Đã xếp lịch đăng");
+    await loadPub();
+    renderSide();
+  });
+  $("#pb-tg") && ($("#pb-tg").onclick = async () => {
+    await call("send_telegram", { id: p.id }, "Đã gửi qua Telegram");
+  });
 }
 
 // ---------------- Ý tưởng hot ----------------
@@ -691,6 +747,7 @@ async function renderSettings() {
       ${field("Ưu tiên chủ đề", "autopilot.hint", "text", { placeholder: "Ví dụ: AI, bảo mật, công cụ cho dev" })}
       <div class="field"><label>Mở app khi bật máy</label><div><input type="checkbox" id="autostart"></div></div>
     </div>
+    ${channelsHtml()}
     <h2>Công cụ</h2><div class="card">
       ${field("Trình duyệt (hoạt hình 3D)", "tools.browser", "text", { placeholder: "Tự tìm Chrome / Edge", help: "Dạng Hoạt hình 3D dựng bằng Chrome hoặc Edge chạy ẩn (Windows có sẵn Edge)." })}
       ${field("ffmpeg", "tools.ffmpeg", "text", { placeholder: FFMPEG ? "Tự tìm: " + FFMPEG : "Chưa tìm thấy", help: FFMPEG ? "Đang dùng: " + esc(FFMPEG) : "Cài ffmpeg: macOS <code>brew install ffmpeg</code> · Windows <code>winget install Gyan.FFmpeg</code>" })}
@@ -699,7 +756,166 @@ async function renderSettings() {
     </div>
     <h2>Kiểm tra</h2><div class="card"><div style="padding:10px 0"><button class="btn primary" id="btn-check">Kiểm tra kết nối</button><div id="check-out" style="margin-top:10px"></div></div></div>`;
   bindSettings();
+  bindChannels();
   if (!VOICES) loadVoices("vi");
+}
+
+// ---------------- Kênh đăng & Telegram ----------------
+let FB_PAGES = [];
+let CH_INFO = {}; // facebook / youtube / tiktok: thông tin kênh đã kết nối
+const avatar = (pic, name) => `<span style="display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;overflow:hidden;background:var(--brand-soft);font-weight:700">${pic ? `<img src="${esc(pic)}" alt="" style="width:100%;height:100%;object-fit:cover">` : esc((name || "?")[0])}</span>`;
+function chStatus(k, name, extra = "") {
+  const i = CH_INFO[k];
+  if (i?.error) return `<div class="field"><label>Trạng thái</label><div><span class="tag err">Lỗi</span> <span class="small">${esc(i.error)}</span></div></div>`;
+  if (!PUB.connected.includes(k)) return `<div class="field"><label>Trạng thái</label><div><span class="tag neutral">Chưa kết nối</span></div></div>`;
+  return `<div class="field"><label>Đang dùng</label><div class="row">${avatar(i?.picture, i?.name || i?.title || name)}<b>${esc(i?.name || i?.title || name || "Đã kết nối")}</b>${extra}<span style="flex:1"></span><button class="btn" data-chk="${k}">Kiểm tra</button><button class="btn danger" data-disc="${k}">Ngắt</button></div></div>`;
+}
+function channelsHtml() {
+  const c = CFG;
+  return `
+    <h2 id="channels">Kênh đăng</h2>
+    <div class="card"><h3 style="margin-top:8px">Facebook Page (Reels)</h3>
+      ${chStatus("facebook", c.facebook.page_name, CH_INFO.facebook?.followers != null ? `<span class="small muted">${Number(CH_INFO.facebook.followers).toLocaleString("vi-VN")} người theo dõi</span>` : "")}
+      ${CH_INFO.facebook?.missing?.length ? `<div class="field"><span></span><div class="help" style="color:var(--danger);margin:0">⚠ Token thiếu quyền: ${esc(CH_INFO.facebook.missing.join(", "))}</div></div>` : ""}
+      <div class="field"><label>Dùng lại từ PagePilot</label><div><button class="btn" id="fb-pp">Lấy Page đã kết nối trong PagePilot</button></div><div class="help">Cùng máy đã kết nối Page trong PagePilot thì bấm là xong.</div></div>
+      ${FB_PAGES.length > 1 ? `<div class="field"><label>Chọn page</label><div><select id="fb-pick">${FB_PAGES.map((p) => `<option value="${esc(p.id)}" ${p.id === c.facebook.page_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div></div>` : ""}
+      <details><summary>Kết nối bằng Meta app (giống PagePilot)</summary>
+        <div class="field"><label>App ID</label><div><input type="text" id="fb-app" placeholder="developers.facebook.com → app → Settings → Basic"></div></div>
+        <div class="field"><label>App Secret</label><div><input type="password" id="fb-secret"></div></div>
+        <div class="field"><label>User token</label><div><input type="password" id="fb-user" placeholder="Graph API Explorer → Generate Access Token"></div></div>
+        <div class="field"><span></span><div><button class="btn primary" id="fb-go">Lấy danh sách page</button><div class="help" style="margin-top:6px">Cấp quyền pages_show_list, pages_manage_posts, pages_read_engagement (+ business_management nếu Page thuộc Business portfolio). Token Page lấy được không hết hạn.</div></div></div>
+      </details>
+      <details><summary>Nhập tay Page ID và token</summary>
+        ${field("Page ID", "facebook.page_id")}
+        ${field("Page token", "secrets.facebook_page_token", "password", { placeholder: "EAA…" })}
+      </details>
+    </div>
+
+    <div class="card"><h3 style="margin-top:8px">YouTube Shorts</h3>
+      ${chStatus("youtube", c.youtube.channel_title, CH_INFO.youtube?.subscribers != null ? `<span class="small muted">${Number(CH_INFO.youtube.subscribers).toLocaleString("vi-VN")} người đăng ký</span>` : "")}
+      ${field("OAuth Client ID", "youtube.client_id", "text", { placeholder: "…apps.googleusercontent.com" })}
+      ${field("Client secret", "secrets.youtube_client_secret", "password", { placeholder: "GOCSPX-…" })}
+      <div class="field"><span></span><div><button class="btn primary" id="yt-go">${PUB.connected.includes("youtube") ? "Kết nối lại" : "Kết nối YouTube"}</button> <span class="small muted">Mở trình duyệt để đăng nhập Google, chọn kênh.</span></div></div>
+      ${field("Chế độ hiển thị", "youtube.privacy", "select", { options: [["public", "Công khai"], ["unlisted", "Không công khai (có link mới xem được)"], ["private", "Riêng tư"]] })}
+      ${field("Danh mục", "youtube.category_id", "select", { options: [["28", "Khoa học & Công nghệ"], ["27", "Giáo dục"], ["22", "Mọi người & Blog"], ["24", "Giải trí"], ["26", "Hướng dẫn & Phong cách"]] })}
+      <details><summary>Cách lấy Client ID (làm 1 lần, ~5 phút)</summary><ol class="small" style="line-height:1.7">
+        <li>Vào <a href="#" data-ext="https://console.cloud.google.com/">console.cloud.google.com</a>, tạo project mới (vd "ShortPilot").</li>
+        <li>APIs &amp; Services → Library → tìm <b>YouTube Data API v3</b> → Enable.</li>
+        <li>OAuth consent screen (Google Auth Platform) → External → điền tên app, email → thêm email của bạn vào <b>Test users</b>.</li>
+        <li>Mục Audience bấm <b>Publish app</b> (để Testing thì cứ 7 ngày phải kết nối lại). Google báo "chưa xác minh" thì bấm Advanced → tiếp tục, vì app này chỉ bạn dùng.</li>
+        <li>Credentials (Clients) → Create → OAuth client ID → loại <b>Desktop app</b> → copy Client ID và Client secret vào đây.</li>
+        <li>Mỗi project được đăng khoảng 100 video/ngày, dư sức.</li></ol></details>
+    </div>
+
+    <div class="card"><h3 style="margin-top:8px">TikTok</h3>
+      ${chStatus("tiktok", c.tiktok.user_name)}
+      ${field("Client key", "tiktok.client_key")}
+      ${field("Client secret", "secrets.tiktok_client_secret", "password")}
+      ${field("Cách đăng", "tiktok.mode", "select", { options: [["inbox", "Gửi vào hộp nháp: mở app TikTok bấm đăng, thêm nhạc hot được (khuyên dùng)"], ["direct", "Đăng thẳng (app phải qua kiểm duyệt của TikTok mới công khai được)"]] })}
+      ${c.tiktok.mode === "direct" ? field("Ai xem được", "tiktok.privacy", "select", { options: [["PUBLIC_TO_EVERYONE", "Mọi người"], ["FOLLOWER_OF_CREATOR", "Người theo dõi"], ["MUTUAL_FOLLOW_FRIENDS", "Bạn bè"], ["SELF_ONLY", "Chỉ mình tôi"]] }) : ""}
+      <div class="field"><span></span><div><button class="btn primary" id="tt-go">${PUB.connected.includes("tiktok") ? "Kết nối lại" : "Kết nối TikTok"}</button> <span class="small muted">Mở trình duyệt để đăng nhập TikTok.</span></div></div>
+      <details><summary>Cách tạo app TikTok (làm 1 lần)</summary><ol class="small" style="line-height:1.7">
+        <li>Vào <a href="#" data-ext="https://developers.tiktok.com/apps">developers.tiktok.com</a> → đăng nhập → Manage apps → Connect an app.</li>
+        <li>Thêm sản phẩm <b>Login Kit</b> và <b>Content Posting API</b>.</li>
+        <li>Login Kit → nền tảng <b>Desktop</b> → Redirect URI: <code>${esc(PUB.tiktok_redirect || "http://127.0.0.1:53682/callback/")}</code></li>
+        <li>Scopes: <b>user.info.basic</b>, <b>video.upload</b> (thêm <b>video.publish</b> nếu muốn đăng thẳng).</li>
+        <li>Copy Client key + Client secret vào đây. Chưa duyệt app thì vào Sandbox, thêm tài khoản TikTok của bạn vào Target users để dùng ngay.</li>
+        <li>Đăng thẳng công khai cần TikTok kiểm duyệt app (Content Posting API audit). Trong lúc chờ, dùng "Gửi vào hộp nháp".</li></ol></details>
+    </div>
+
+    <h2>Telegram</h2><div class="card">
+      ${field("Bot token", "secrets.telegram_bot_token", "password", { placeholder: "123456789:ABC…", help: "Nhắn @BotFather → /newbot. Tạo bot RIÊNG cho ShortPilot, đừng dùng chung bot của PagePilot (2 app cùng đọc 1 bot sẽ giành tin nhắn của nhau)." })}
+      <div class="field"><label>Chat ID</label><div class="row"><b>${c.telegram.chat_id || "—"}</b><button class="btn" id="tg-get" ${c.secrets.telegram_bot_token ? "" : "disabled"}>Tự lấy chat ID</button></div><div class="help">Bấm rồi mở Telegram nhắn /start cho bot.</div></div>
+      <div class="field"><label>Bot làm được gì</label><div class="small muted" style="line-height:1.6">Gửi video chờ duyệt kèm nút 🚀 Đăng ngay · 🗓 Xếp lịch · 🔁 Làm lại · ❌ Bỏ. Reply vào video để yêu cầu sửa. Nhắn chủ đề hoặc link GitHub để làm video mới. Lệnh: /ideas /auto /queue /status /auto_on /auto_off.</div></div>
+    </div>
+
+    <h2>Đăng bài</h2><div class="card">
+      <div class="field"><label>Kênh đăng mặc định</label><div class="row wrap">${Object.entries(PLAT).map(([k, l]) => `<label class="inline"><input type="checkbox" data-tgt="${k}" ${(c.publish.targets || []).includes(k) ? "checked" : ""}>${l}</label>`).join("")}</div></div>
+      <div class="field"><label>Giờ đăng</label><div><input type="text" id="pub-times" value="${esc((c.publish.times || []).join(", "))}" placeholder="11:30, 20:00"></div><div class="help">Video bấm "Xếp lịch" (trong app hoặc Telegram) sẽ lần lượt được đăng vào các giờ này. Trống = chỉ đăng khi bấm "Đăng ngay".</div></div>
+      ${field("Tự đăng video tự động", "publish.auto", "checkbox", { help: "Bật: video do chế độ tự động làm xong sẽ tự xếp lịch đăng (hoặc đăng luôn nếu không đặt giờ), không chờ duyệt. Tắt: gửi qua Telegram để bạn duyệt." })}
+    </div>`;
+}
+async function reloadCfg() {
+  const x = await invoke("get_settings");
+  CFG = x.config;
+  await loadPub();
+}
+function bindChannels() {
+  const saveNowCfg = () => invoke("save_settings", { config: CFG });
+  const useFbPage = async (p) => {
+    CFG.facebook.page_id = p.id;
+    CFG.secrets.facebook_page_token = p.token;
+    if (p.name) CFG.facebook.page_name = p.name;
+    await saveNowCfg();
+    await loadPub();
+    await checkChannel("facebook");
+  };
+  $("#fb-pp").onclick = async () => useFbPage(await call("fb_from_pagepilot", {}, "Đã lấy Page từ PagePilot"));
+  $("#fb-go").onclick = async () => {
+    FB_PAGES = await call("fb_pages", { appId: $("#fb-app").value.trim(), appSecret: $("#fb-secret").value.trim(), userToken: $("#fb-user").value.trim() }, (r) => `Tìm thấy ${r.length} page`);
+    await useFbPage(FB_PAGES.find((p) => p.id === CFG.facebook.page_id) || FB_PAGES[0]);
+  };
+  $("#fb-pick") && ($("#fb-pick").onchange = (e) => useFbPage(FB_PAGES.find((p) => p.id === e.target.value)));
+  $("#yt-go").onclick = async () => {
+    await saveNowCfg();
+    toast("Đăng nhập Google trên trình duyệt vừa mở…");
+    CH_INFO.youtube = await call("yt_connect", {}, (r) => `Đã kết nối kênh ${r.title}`);
+    await reloadCfg();
+    renderSettings();
+  };
+  $("#tt-go").onclick = async () => {
+    await saveNowCfg();
+    toast("Đăng nhập TikTok trên trình duyệt vừa mở…");
+    CH_INFO.tiktok = await call("tt_connect", {}, (r) => `Đã kết nối TikTok ${r.name || ""}`);
+    await reloadCfg();
+    renderSettings();
+  };
+  $("#tg-get").onclick = async () => {
+    await saveNowCfg();
+    toast("Mở Telegram và nhắn /start cho bot của bạn…");
+    await call("tg_chat_id", {}, (r) => `Đã kết nối Telegram với ${r.name}`);
+    await reloadCfg();
+    renderSettings();
+  };
+  $$("[data-chk]").forEach((b) => (b.onclick = () => checkChannel(b.dataset.chk, true)));
+  $$("[data-disc]").forEach((b) => (b.onclick = async () => {
+    const k = b.dataset.disc;
+    if (!confirm(`Ngắt kết nối ${PLAT[k]}?`)) return;
+    if (k === "facebook") { CFG.facebook.page_id = ""; CFG.facebook.page_name = ""; CFG.secrets.facebook_page_token = ""; }
+    if (k === "youtube") { CFG.youtube.channel_title = ""; CFG.secrets.youtube_refresh_token = ""; }
+    if (k === "tiktok") { CFG.tiktok.user_name = ""; CFG.secrets.tiktok_refresh_token = ""; }
+    await invoke("save_settings", { config: CFG, disconnect: k });
+    delete CH_INFO[k];
+    await loadPub();
+    renderSettings();
+  }));
+  $$("[data-tgt]").forEach((b) => (b.onchange = (e) => {
+    e.stopPropagation();
+    CFG.publish.targets = $$("[data-tgt]:checked").map((x) => x.dataset.tgt);
+    saveCfg();
+  }));
+  $("#pub-times").oninput = (e) => {
+    e.stopPropagation();
+    CFG.publish.times = e.target.value.split(/[,\s]+/).map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}$/.test(x));
+    saveCfg();
+  };
+  // đổi cách đăng TikTok thì hiện/ẩn ô quyền xem
+  const mode = $('[data-p="tiktok.mode"]');
+  mode && mode.addEventListener("change", () => setTimeout(renderSettings, 50));
+}
+async function checkChannel(k, manual) {
+  const cmd = { facebook: "fb_page_info", youtube: "yt_info", tiktok: "tt_info" }[k];
+  try {
+    CH_INFO[k] = await invoke(cmd);
+    if (k === "facebook" && CH_INFO.facebook.name && CFG.facebook.page_name !== CH_INFO.facebook.name) {
+      CFG.facebook.page_name = CH_INFO.facebook.name;
+      saveCfg();
+    }
+    if (manual) toast("Kết nối tốt");
+  } catch (e) {
+    CH_INFO[k] = { error: String(e) };
+  }
+  if ($("#p-settings").classList.contains("active")) renderSettings();
 }
 
 async function loadVoices() {
@@ -894,8 +1110,13 @@ $("#upd-go").onclick = installUpdate;
   await loadVoices("vi");
   renderTemplates();
   updateSideNote();
+  loadPub();
   if (!FFMPEG) toast("Chưa tìm thấy ffmpeg. Xem Cài đặt → Công cụ.");
   setTimeout(() => checkUpdate(false), 3000);
-  if (s.start?.startsWith("project:")) openProject(s.start.slice(8));
-  else if (s.start) go(s.start);
+  if (s.start) {
+    const [pg, anchor] = s.start.split("#");
+    if (pg.startsWith("project:")) openProject(pg.slice(8));
+    else go(pg);
+    if (anchor) setTimeout(() => document.getElementById(anchor)?.scrollIntoView(), 1200);
+  }
 })();

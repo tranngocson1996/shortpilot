@@ -647,12 +647,20 @@ fn cliches(s: &Script) -> Vec<&'static str> {
         .scenes
         .iter()
         .map(|x| format!("{} {}", x.narration, x.text))
-        .chain(s.hooks.iter().map(|h| format!("{} {}", h.narration, h.text)))
+        .chain(
+            s.hooks
+                .iter()
+                .map(|h| format!("{} {}", h.narration, h.text)),
+        )
         .chain([s.title.clone(), s.caption.clone()])
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
-    CLICHES.iter().copied().filter(|c| all.contains(c)).collect()
+    CLICHES
+        .iter()
+        .copied()
+        .filter(|c| all.contains(c))
+        .collect()
 }
 
 /// Kịch bản có đủ dùng không (đủ cảnh, đủ loại cảnh bắt buộc, có hook)
@@ -724,7 +732,10 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             sc.items = sc.items.iter().map(|r| r.replace('|', "–")).collect();
         }
         // dấu "|" (tiêu đề 2 màu) chỉ các cảnh review repo hiểu, cảnh khác sẽ in nguyên ra màn hình
-        if !matches!(sc.kind.as_str(), "repo_intro" | "readme" | "usecase" | "outro") {
+        if !matches!(
+            sc.kind.as_str(),
+            "repo_intro" | "readme" | "usecase" | "outro"
+        ) {
             if let Some((a, _)) = sc.text.split_once('|') {
                 sc.text = a.trim().to_string();
             }

@@ -61,6 +61,24 @@ Thêm thể loại mới: viết prompt trong `src/prompts/<id>.md` và khai bá
 Google Trends; bỏ các tin đã làm (`seen.json`); AI chọn chủ đề, trộn repo GitHub (dạng review repo) với tin công nghệ;
 viết kịch bản (3 hook) và dựng video vào mục Dự án với nhãn “🤖 Tự động · mới”. Đóng cửa sổ thì app vẫn chạy ở khay hệ thống.
 
+## Đăng bài & bot Telegram (giống PagePilot)
+
+Kết nối trong **Cài đặt → Kênh đăng**:
+
+| Kênh | Cách kết nối | Ghi chú |
+|---|---|---|
+| Facebook Page (Reels) | Bấm “Lấy Page đã kết nối trong PagePilot”, hoặc Meta app (App ID + Secret + User token) giống PagePilot | Reels 3–90 giây, tối đa 30 Reels/ngày qua API |
+| YouTube Shorts | Tạo OAuth client loại **Desktop app** trên Google Cloud (bật YouTube Data API v3), dán Client ID + secret, bấm “Kết nối YouTube” | Bấm **Publish app** ở OAuth consent screen, để Testing thì 7 ngày phải kết nối lại |
+| TikTok | App riêng trên developers.tiktok.com (Login Kit nền Desktop + Content Posting API), Redirect URI `http://127.0.0.1:53682/callback/` | Mặc định gửi vào **hộp nháp** để bấm đăng trong app TikTok (thêm nhạc hot). Đăng thẳng công khai cần TikTok kiểm duyệt app |
+
+**Telegram**: tạo bot riêng qua @BotFather (đừng dùng chung bot với PagePilot), dán token, bấm “Tự lấy chat ID”.
+Bot gửi mỗi video tự động làm xong kèm nút 🚀 Đăng ngay · 🗓 Xếp lịch · 🔁 Làm lại · ❌ Bỏ; reply vào video để yêu cầu
+sửa (AI viết lại + dựng lại); nhắn chủ đề hoặc link GitHub để làm video mới; lệnh `/ideas` `/auto` `/queue` `/status`
+`/auto_on` `/auto_off`.
+
+**Đăng bài**: chọn kênh mặc định, giờ đăng (video “Xếp lịch” được đăng lần lượt vào các giờ này), và “Tự đăng video
+tự động” (bỏ qua bước duyệt). Mỗi dự án có khung **Đăng lên** để đăng ngay / xếp lịch / gửi Telegram, kèm link bài đã đăng.
+
 ## App desktop (Tauri)
 
 - `desktop/src-tauri`: app Tauri 2, gọi thẳng thư viện lõi `shortpilot`.
@@ -91,6 +109,11 @@ shortpilot check                             # kiểm tra AI, giọng đọc, ff
 shortpilot ideas                             # gợi ý chủ đề từ tin hot
 shortpilot autopilot                         # 1 lượt tự động (dùng với Task Scheduler / cron)
 shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
+shortpilot connect-youtube                   # kết nối kênh YouTube (mở trình duyệt)
+shortpilot connect-tiktok                    # kết nối TikTok
+shortpilot publish <id> --to facebook,youtube   # đăng video (mặc định theo Cài đặt)
+shortpilot send-telegram <id>                # gửi video qua Telegram để duyệt
+shortpilot bot                               # chạy liên tục: bot Telegram + giờ tự động + giờ đăng
 ```
 
 ## Ghi chú kỹ thuật
@@ -119,7 +142,7 @@ shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
 1. **MVP (xong)**: thể loại IT, kịch bản AI, Edge TTS, cảnh code/terminal/bullets, Pexels, phụ đề karaoke, app desktop.
 2. Affiliate: ảnh/video sản phẩm, link tiếp thị, nhãn quảng cáo; thư viện template.
 3. Ảnh/video AI (ComfyUI, Veo/Kling), drama nhiều cảnh giữ khuôn mặt nhân vật.
-4. Đăng tự động (YouTube Data API, TikTok Content Posting API, Facebook Reels), lên lịch, kéo số liệu về.
+4. Đăng tự động (xong): Facebook Reels, YouTube Shorts, TikTok, bot Telegram duyệt video, xếp lịch đăng. Còn lại: kéo số liệu về.
 
 ## Giấy phép bên thứ ba
 

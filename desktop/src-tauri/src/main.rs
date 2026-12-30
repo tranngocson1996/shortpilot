@@ -9,6 +9,7 @@ use shortpilot::script::{self, Script};
 use shortpilot::{ffmpeg, tts, Engine};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -79,6 +80,8 @@ struct St {
     data_dir: PathBuf,
     logs: LogSink,
     busy: Mutex<Option<(String, tauri::async_runtime::JoinHandle<()>)>>,
+    /// tạm dừng bot Telegram khi đang tự lấy chat_id
+    bot_pause: Arc<AtomicBool>,
 }
 
 impl St {
@@ -92,6 +95,40 @@ impl St {
 
 fn err(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
+}
+
+impl St {
+    fn is_busy(&self) -> bool {
+        self.busy
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, h)| !h.inner().is_finished())
+    }
+}
+
+/// Bot Telegram chạy việc nặng qua cùng hàng đợi với giao diện: chờ rảnh rồi mới chạy
+struct DeskRunner(tauri::AppHandle);
+
+impl shortpilot::bot::Runner for DeskRunner {
+    fn run(
+        &self,
+        label: String,
+        fut: shortpilot::bot::BoxFut<anyhow::Result<Value>>,
+    ) -> shortpilot::bot::BoxFut<anyhow::Result<Value>> {
+        let app = self.0.clone();
+        Box::pin(async move {
+            let st = app.state::<St>();
+            while st.is_busy() {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            job(&st, &label, async move {
+                fut.await.map_err(|e| format!("{e:#}"))
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!(e))
+        })
+    }
 }
 
 /// Chạy 1 tác vụ dài (mỗi lúc 1 tác vụ, huỷ được), trả kết quả JSON
@@ -142,8 +179,23 @@ fn get_settings(st: State<St>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn save_settings(st: State<St>, config: Value) -> Result<(), String> {
-    let cfg: Config = serde_json::from_value(config).map_err(err)?;
+fn save_settings(st: State<St>, config: Value, disconnect: Option<String>) -> Result<(), String> {
+    let mut cfg: Config = serde_json::from_value(config).map_err(err)?;
+    // giá trị app tự ghi (kết nối kênh, TikTok đổi token mỗi lần đăng, chat_id) — giao diện có thể giữ bản cũ
+    if let Ok(disk) = Config::load(&st.cfg_path()) {
+        let d = disconnect.as_deref().unwrap_or("");
+        if d != "youtube" && !disk.secrets.youtube_refresh_token.is_empty() {
+            cfg.secrets.youtube_refresh_token = disk.secrets.youtube_refresh_token;
+            cfg.youtube.channel_title = disk.youtube.channel_title;
+        }
+        if d != "tiktok" && !disk.secrets.tiktok_refresh_token.is_empty() {
+            cfg.secrets.tiktok_refresh_token = disk.secrets.tiktok_refresh_token;
+            cfg.tiktok.user_name = disk.tiktok.user_name;
+        }
+        if disk.telegram.chat_id != 0 {
+            cfg.telegram.chat_id = disk.telegram.chat_id;
+        }
+    }
     cfg.save(&st.cfg_path()).map_err(err)
 }
 
@@ -364,6 +416,236 @@ fn set_autostart(app: tauri::AppHandle, on: bool) -> Result<(), String> {
     if on { a.enable() } else { a.disable() }.map_err(err)
 }
 
+// ---------------- Kênh đăng & Telegram ----------------
+
+#[tauri::command]
+async fn fb_pages(
+    st: State<'_, St>,
+    app_id: String,
+    app_secret: String,
+    user_token: String,
+) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let list = shortpilot::facebook::list_pages(
+        &eng.http,
+        &eng.cfg.facebook.graph_version,
+        &app_id,
+        &app_secret,
+        &user_token,
+    )
+    .await
+    .map_err(err)?;
+    Ok(json!(list))
+}
+
+#[tauri::command]
+async fn fb_page_info(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let c = &eng.cfg;
+    if !eng.connected("facebook") {
+        return Err("Chưa kết nối Facebook Page".into());
+    }
+    shortpilot::facebook::Fb::new(
+        &eng.http,
+        &c.facebook.graph_version,
+        &c.facebook.page_id,
+        &c.secrets.facebook_page_token,
+    )
+    .page_info()
+    .await
+    .map_err(err)
+}
+
+/// Lấy Page + token đã kết nối trong PagePilot trên cùng máy
+#[tauri::command]
+fn fb_from_pagepilot() -> Result<Value, String> {
+    let (id, token) = shortpilot::facebook::from_pagepilot()
+        .ok_or("Không thấy Page đã kết nối trong PagePilot trên máy này")?;
+    Ok(json!({"id": id, "token": token}))
+}
+
+#[tauri::command]
+async fn yt_connect(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let c = &eng.cfg;
+    let rt = shortpilot::youtube::connect(
+        &eng.http,
+        &c.youtube.client_id,
+        &c.secrets.youtube_client_secret,
+    )
+    .await
+    .map_err(err)?;
+    let tok = shortpilot::youtube::access_token(
+        &eng.http,
+        &c.youtube.client_id,
+        &c.secrets.youtube_client_secret,
+        &rt,
+    )
+    .await
+    .map_err(err)?;
+    let ch = shortpilot::youtube::channel(&eng.http, &tok)
+        .await
+        .map_err(err)?;
+    let title = ch["title"].as_str().unwrap_or("").to_string();
+    eng.update_config(|c| {
+        c.secrets.youtube_refresh_token = rt;
+        c.youtube.channel_title = title;
+    })
+    .map_err(err)?;
+    st.logs.note(&format!(
+        "Đã kết nối YouTube: {}",
+        ch["title"].as_str().unwrap_or("")
+    ));
+    Ok(ch)
+}
+
+#[tauri::command]
+async fn yt_info(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let c = &eng.cfg;
+    let tok = shortpilot::youtube::access_token(
+        &eng.http,
+        &c.youtube.client_id,
+        &c.secrets.youtube_client_secret,
+        &c.secrets.youtube_refresh_token,
+    )
+    .await
+    .map_err(err)?;
+    shortpilot::youtube::channel(&eng.http, &tok)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn tt_connect(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let c = &eng.cfg;
+    let tk = shortpilot::tiktok::connect(
+        &eng.http,
+        &c.tiktok.client_key,
+        &c.secrets.tiktok_client_secret,
+        &c.tiktok.mode,
+    )
+    .await
+    .map_err(err)?;
+    let info = shortpilot::tiktok::user_info(&eng.http, &tk.access)
+        .await
+        .unwrap_or_default();
+    let name = info["name"].as_str().unwrap_or("").to_string();
+    eng.update_config(|c| {
+        c.secrets.tiktok_refresh_token = tk.refresh;
+        c.tiktok.user_name = name.clone();
+    })
+    .map_err(err)?;
+    st.logs.note(&format!("Đã kết nối TikTok: {name}"));
+    Ok(info)
+}
+
+#[tauri::command]
+async fn tt_info(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let c = &eng.cfg;
+    let tk = shortpilot::tiktok::refresh(
+        &eng.http,
+        &c.tiktok.client_key,
+        &c.secrets.tiktok_client_secret,
+        &c.secrets.tiktok_refresh_token,
+    )
+    .await
+    .map_err(err)?;
+    if !tk.refresh.is_empty() && tk.refresh != c.secrets.tiktok_refresh_token {
+        let r = tk.refresh.clone();
+        eng.update_config(|c| c.secrets.tiktok_refresh_token = r)
+            .map_err(err)?;
+    }
+    shortpilot::tiktok::user_info(&eng.http, &tk.access)
+        .await
+        .map_err(err)
+}
+
+/// Chờ người dùng nhắn /start cho bot → lưu chat_id
+#[tauri::command]
+async fn tg_chat_id(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let token = eng.cfg.secrets.telegram_bot_token.trim().to_string();
+    if token.is_empty() {
+        return Err("Chưa nhập token bot".into());
+    }
+    let tg = shortpilot::telegram::Tg::new(&token, 0);
+    let me = tg
+        .get_me()
+        .await
+        .map_err(|_| "Token bot Telegram sai".to_string())?;
+    st.bot_pause.store(true, Ordering::Relaxed);
+    // đợi vòng đọc tin hiện tại của bot kết thúc
+    let r = tokio::time::timeout(std::time::Duration::from_secs(180), tg.wait_chat_id()).await;
+    st.bot_pause.store(false, Ordering::Relaxed);
+    let (id, name) = r
+        .map_err(|_| "Hết 3 phút chờ. Mở Telegram, nhắn /start cho bot rồi bấm lại.".to_string())?
+        .map_err(err)?;
+    eng.update_config(|c| c.telegram.chat_id = id)
+        .map_err(err)?;
+    let tg = shortpilot::telegram::Tg::new(&token, id);
+    let _ = tg
+        .send_text("✅ Đã kết nối ShortPilot. Gõ /help để xem lệnh.")
+        .await;
+    Ok(json!({"id": id, "name": name, "bot": me["username"]}))
+}
+
+#[tauri::command]
+async fn publish(st: State<'_, St>, id: String, targets: Vec<String>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Đăng video", async move {
+        eng.publish(&id, &targets)
+            .await
+            .map(|p| json!(p))
+            .map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn send_telegram(st: State<'_, St>, id: String) -> Result<Value, String> {
+    let eng = st.engine()?;
+    job(&st, "Gửi video qua Telegram", async move {
+        eng.send_for_review(&id)
+            .await
+            .map(|_| json!(true))
+            .map_err(err)
+    })
+    .await
+}
+
+#[tauri::command]
+fn queue_post(st: State<St>, id: String, on: bool) -> Result<Project, String> {
+    let eng = st.engine()?;
+    if on {
+        eng.queue_post(&id).map_err(err)
+    } else {
+        let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
+        p.queued = None;
+        p.save(&st.data_dir).map_err(err)?;
+        Ok(p)
+    }
+}
+
+#[tauri::command]
+fn publish_status(st: State<St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let connected: Vec<&str> = shortpilot::publish::PLATFORMS
+        .iter()
+        .map(|(k, _)| *k)
+        .filter(|k| eng.connected(k))
+        .collect();
+    Ok(json!({
+        "connected": connected,
+        "queue": eng.queued().iter().map(|p| json!({"id": p.id, "title": p.script.as_ref().map(|s| s.title.clone()).unwrap_or(p.topic.clone())})).collect::<Vec<_>>(),
+        "next": shortpilot::autopilot::next_run(&eng.cfg.publish.times),
+        "telegram": eng.telegram().is_some(),
+        "tiktok_redirect": shortpilot::tiktok::REDIRECT_URI,
+    }))
+}
+
 /// Bộ hẹn giờ chạy nền: 30 giây kiểm tra 1 lần, đến giờ thì chạy 1 lượt tự động
 fn spawn_scheduler(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -371,6 +653,32 @@ fn spawn_scheduler(app: tauri::AppHandle) {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             let st = app.state::<St>();
             let Ok(eng) = st.engine() else { continue };
+            // giờ đăng: đăng video đầu hàng chờ
+            if !st.is_busy() {
+                if let Some(key) =
+                    shortpilot::publish::post_due(&eng.cfg.publish.times, &st.data_dir)
+                {
+                    shortpilot::publish::mark_post_done(&st.data_dir, &key);
+                    if !eng.queued().is_empty() {
+                        st.logs.note(&format!("Đến giờ đăng ({key})"));
+                        let Ok(eng2) = st.engine() else { continue };
+                        let r = job(&st, "Đăng video theo lịch", async move {
+                            eng2.publish_next().await.map(|p| json!(p)).map_err(err)
+                        })
+                        .await;
+                        if let Some(tg) = eng.telegram() {
+                            let msg = match &r {
+                                Ok(v) => format!(
+                                    "📣 Đã đăng theo lịch: {}",
+                                    v["script"]["title"].as_str().unwrap_or("")
+                                ),
+                                Err(e) => format!("❌ Đăng theo lịch lỗi: {e}"),
+                            };
+                            let _ = tg.send_text(&msg).await;
+                        }
+                    }
+                }
+            }
             if !eng.cfg.autopilot.enabled {
                 continue;
             }
@@ -567,6 +875,7 @@ fn main() {
             data_dir,
             logs: sink,
             busy: Mutex::new(None),
+            bot_pause: Arc::new(AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -595,7 +904,19 @@ fn main() {
             voices,
             preview_voice,
             preview_music,
-            list_models
+            list_models,
+            fb_pages,
+            fb_page_info,
+            fb_from_pagepilot,
+            yt_connect,
+            yt_info,
+            tt_connect,
+            tt_info,
+            tg_chat_id,
+            publish,
+            send_telegram,
+            queue_post,
+            publish_status
         ])
         .setup(|app| {
             // icon trên thanh menu (macOS) / khay hệ thống (Windows): đóng cửa sổ app vẫn chạy để tự động làm video
@@ -613,6 +934,17 @@ fn main() {
                 })
                 .build(app)?;
             spawn_scheduler(app.handle().clone());
+            // bot Telegram chạy nền (nhận lệnh, nút duyệt)
+            {
+                let st = app.state::<St>();
+                let runner: Arc<dyn shortpilot::bot::Runner> =
+                    Arc::new(DeskRunner(app.handle().clone()));
+                tauri::async_runtime::spawn(shortpilot::bot::run(
+                    st.data_dir.clone(),
+                    runner,
+                    st.bot_pause.clone(),
+                ));
+            }
             Ok(())
         })
         .on_window_event(|w, ev| {

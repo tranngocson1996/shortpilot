@@ -28,8 +28,118 @@ pub struct Config {
     pub autopilot: Autopilot,
     #[serde(default)]
     pub tools: Tools,
+    /// Facebook Page (đăng Reels)
+    #[serde(default)]
+    pub facebook: FacebookCfg,
+    /// Kênh YouTube (đăng Shorts)
+    #[serde(default)]
+    pub youtube: YoutubeCfg,
+    /// TikTok (Content Posting API)
+    #[serde(default)]
+    pub tiktok: TiktokCfg,
+    /// Bot Telegram: nhận video để duyệt, ra lệnh làm video
+    #[serde(default)]
+    pub telegram: TelegramCfg,
+    /// Đăng bài: kênh nào, tự đăng hay chờ duyệt, giờ đăng
+    #[serde(default)]
+    pub publish: PublishCfg,
     #[serde(default)]
     pub secrets: Secrets,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct FacebookCfg {
+    pub page_id: String,
+    /// Tên page (hiển thị)
+    pub page_name: String,
+    pub graph_version: String,
+}
+
+impl Default for FacebookCfg {
+    fn default() -> Self {
+        Self {
+            page_id: String::new(),
+            page_name: String::new(),
+            graph_version: "v24.0".into(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct YoutubeCfg {
+    /// OAuth client ID (loại Desktop app) trong Google Cloud Console
+    pub client_id: String,
+    /// Tên kênh đã kết nối (hiển thị)
+    pub channel_title: String,
+    /// public | unlisted | private
+    pub privacy: String,
+    /// 28 = Khoa học & Công nghệ, 27 = Giáo dục, 22 = Mọi người & Blog
+    pub category_id: String,
+}
+
+impl Default for YoutubeCfg {
+    fn default() -> Self {
+        Self {
+            client_id: String::new(),
+            channel_title: String::new(),
+            privacy: "public".into(),
+            category_id: "28".into(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct TiktokCfg {
+    /// Client key của app trên developers.tiktok.com
+    pub client_key: String,
+    /// Tên tài khoản đã kết nối (hiển thị)
+    pub user_name: String,
+    /// "inbox" = gửi vào hộp thư nháp TikTok, bạn bấm đăng trong app (thêm nhạc hot được)
+    /// "direct" = đăng thẳng (app chưa qua kiểm duyệt của TikTok chỉ đăng được chế độ riêng tư)
+    pub mode: String,
+    /// Quyền xem khi đăng thẳng: PUBLIC_TO_EVERYONE | MUTUAL_FOLLOW_FRIENDS | FOLLOWER_OF_CREATOR | SELF_ONLY
+    pub privacy: String,
+}
+
+impl Default for TiktokCfg {
+    fn default() -> Self {
+        Self {
+            client_key: String::new(),
+            user_name: String::new(),
+            mode: "inbox".into(),
+            privacy: "SELF_ONLY".into(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(default)]
+pub struct TelegramCfg {
+    pub chat_id: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct PublishCfg {
+    /// Kênh đăng mặc định: "facebook", "youtube", "tiktok"
+    pub targets: Vec<String>,
+    /// Video tự động làm xong thì đăng luôn, không chờ duyệt
+    pub auto: bool,
+    /// Giờ đăng các video đã duyệt "Xếp lịch", ví dụ ["11:30", "20:00"]; trống = chỉ đăng khi bấm
+    pub times: Vec<String>,
+}
+
+impl Default for PublishCfg {
+    fn default() -> Self {
+        Self {
+            targets: vec!["facebook".into(), "youtube".into(), "tiktok".into()],
+            auto: false,
+            times: vec!["11:30".into(), "20:00".into()],
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -285,6 +395,13 @@ pub struct Secrets {
     pub google_tts_key: String,
     /// ElevenLabs API key (giọng rất tự nhiên)
     pub elevenlabs_key: String,
+    /// Token Page Facebook (không hết hạn)
+    pub facebook_page_token: String,
+    pub youtube_client_secret: String,
+    pub youtube_refresh_token: String,
+    pub tiktok_client_secret: String,
+    pub tiktok_refresh_token: String,
+    pub telegram_bot_token: String,
 }
 
 fn d_auto() -> String {
@@ -311,6 +428,7 @@ impl Config {
         env("PEXELS_API_KEY", &mut cfg.secrets.pexels_api_key);
         env("GOOGLE_TTS_KEY", &mut cfg.secrets.google_tts_key);
         env("ELEVENLABS_API_KEY", &mut cfg.secrets.elevenlabs_key);
+        env("TELEGRAM_BOT_TOKEN", &mut cfg.secrets.telegram_bot_token);
         Ok(cfg)
     }
 

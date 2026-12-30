@@ -172,6 +172,9 @@ impl Engine {
                 p = Project::load(&self.data_dir, &p.id).unwrap_or(p);
                 p.auto = true;
                 p.save(&self.data_dir)?;
+                if p.status == "done" || !p.variants.is_empty() {
+                    self.after_auto_render(&p.id).await;
+                }
             }
             out.push(p);
         }

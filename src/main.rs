@@ -77,6 +77,21 @@ enum Cmd {
     Toon3dTest,
     /// Kiểm tra AI, giọng đọc, ffmpeg, Pexels
     Check,
+    /// Đăng video của dự án lên Facebook Reels / YouTube Shorts / TikTok
+    Publish {
+        id: String,
+        /// Kênh, ví dụ facebook,youtube (mặc định theo Cài đặt)
+        #[arg(long, value_delimiter = ',')]
+        to: Vec<String>,
+    },
+    /// Gửi video của dự án qua Telegram để duyệt
+    SendTelegram { id: String },
+    /// Chạy liên tục: bot Telegram + giờ tự động + giờ đăng (giống PagePilot)
+    Bot,
+    /// Kết nối kênh YouTube (mở trình duyệt đăng nhập Google)
+    ConnectYoutube,
+    /// Kết nối tài khoản TikTok (mở trình duyệt đăng nhập)
+    ConnectTiktok,
 }
 
 #[tokio::main]
@@ -246,6 +261,120 @@ async fn main() -> Result<()> {
             for (name, ok, detail) in eng.check().await {
                 println!("{} {name}: {detail}", if ok { "✅" } else { "❌" });
             }
+        }
+        Cmd::Publish { id, to } => {
+            let to = if to.is_empty() {
+                eng.ready_targets()
+            } else {
+                to
+            };
+            let p = eng.publish(&id, &to).await?;
+            for x in p.posts {
+                match x.error {
+                    None => println!("✅ {}: {}", x.platform, x.url),
+                    Some(e) => println!("❌ {}: {e}", x.platform),
+                }
+            }
+        }
+        Cmd::SendTelegram { id } => eng.send_for_review(&id).await?,
+        Cmd::Bot => {
+            use std::sync::Arc;
+            let runner: Arc<dyn shortpilot::bot::Runner> =
+                Arc::new(shortpilot::bot::Serial::default());
+            let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            tokio::spawn(shortpilot::bot::run(dir.clone(), runner.clone(), pause));
+            println!("Đang chạy bot Telegram + lịch tự động/đăng. Ctrl+C để dừng.");
+            loop {
+                let eng = Engine::open(&dir)?;
+                if eng.cfg.autopilot.enabled {
+                    let mut st = shortpilot::autopilot::load_state(&dir);
+                    if let Some(key) = shortpilot::autopilot::due(&eng.cfg.autopilot.times, &st) {
+                        st.done.push(key);
+                        shortpilot::autopilot::save_state(&dir, &st);
+                        let d = dir.clone();
+                        let _ = runner
+                            .run(
+                                "Tự động".into(),
+                                Box::pin(async move {
+                                    Engine::open(&d)?
+                                        .autopilot_run()
+                                        .await
+                                        .map(|v| serde_json::json!(v.len()))
+                                }),
+                            )
+                            .await
+                            .map_err(|e| tracing::error!("Tự động lỗi: {e:#}"));
+                    }
+                }
+                if let Some(key) = shortpilot::publish::post_due(&eng.cfg.publish.times, &dir) {
+                    shortpilot::publish::mark_post_done(&dir, &key);
+                    let d = dir.clone();
+                    let r = runner
+                        .run(
+                            "Đăng theo lịch".into(),
+                            Box::pin(async move {
+                                Engine::open(&d)?
+                                    .publish_next()
+                                    .await
+                                    .map(|p| serde_json::json!(p))
+                            }),
+                        )
+                        .await;
+                    if let (Some(tg), Ok(v)) = (eng.telegram(), &r) {
+                        if let Ok(p) = serde_json::from_value::<Project>(v.clone()) {
+                            let _ = tg
+                                .send_text(&format!(
+                                    "📣 Đã đăng theo lịch: {}",
+                                    p.script.map(|s| s.title).unwrap_or_default()
+                                ))
+                                .await;
+                        }
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            }
+        }
+        Cmd::ConnectYoutube => {
+            let c = &eng.cfg;
+            let rt = shortpilot::youtube::connect(
+                &eng.http,
+                &c.youtube.client_id,
+                &c.secrets.youtube_client_secret,
+            )
+            .await?;
+            let tok = shortpilot::youtube::access_token(
+                &eng.http,
+                &c.youtube.client_id,
+                &c.secrets.youtube_client_secret,
+                &rt,
+            )
+            .await?;
+            let ch = shortpilot::youtube::channel(&eng.http, &tok).await?;
+            let title = ch["title"].as_str().unwrap_or("").to_string();
+            eng.update_config(|c| {
+                c.secrets.youtube_refresh_token = rt;
+                c.youtube.channel_title = title.clone();
+            })?;
+            println!("✅ Đã kết nối kênh YouTube: {title}");
+        }
+        Cmd::ConnectTiktok => {
+            let c = &eng.cfg;
+            let tk = shortpilot::tiktok::connect(
+                &eng.http,
+                &c.tiktok.client_key,
+                &c.secrets.tiktok_client_secret,
+                &c.tiktok.mode,
+            )
+            .await?;
+            let info = shortpilot::tiktok::user_info(&eng.http, &tk.access)
+                .await
+                .unwrap_or_default();
+            let name = info["name"].as_str().unwrap_or("").to_string();
+            eng.update_config(|c| {
+                c.secrets.tiktok_refresh_token = tk.refresh;
+                c.tiktok.user_name = name.clone();
+            })?;
+            println!("✅ Đã kết nối TikTok: {name}");
         }
     }
     Ok(())

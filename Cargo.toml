@@ -16,7 +16,7 @@ futures = "0.3"
 # giọng Bambu: chạy mô hình ONNX bằng CPU, tách âm tiếng Việt
 ort = "=2.0.0-rc.15"
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
 resvg = "0.45"
 scraper = "0.21"
 sea-g2p-rs = { git = "https://github.com/pnnbao97/sea-g2p", rev = "2bc1c28968e50f03dd9ce937c0069800306cddef", default-features = false }
