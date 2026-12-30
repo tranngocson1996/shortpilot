@@ -36,6 +36,9 @@ impl Browser {
             "--enable-unsafe-swiftshader",
             "--window-size=1080,1920",
             "--mute-audio",
+            // không để Edge tự đăng nhập tài khoản Windows rồi đồng bộ lịch sử, dấu trang vào thư mục dự án
+            "--disable-sync",
+            "--disable-features=msImplicitSignin",
             "--remote-debugging-port=0",
         ])
         .arg(format!("--user-data-dir={}", profile.display()))

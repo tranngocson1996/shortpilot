@@ -5,9 +5,22 @@
 <script type="module">
 // ShortPilot — dạng "review repo GitHub": nền tối có hạt sáng, tiêu đề 2 màu, khung trình duyệt chứa ảnh
 // README thật, camera cuộn/zoom tới đoạn quan trọng và khoanh lại, nhãn nảy lên, mục "01 — ÁP DỤNG", câu hỏi cuối.
-const post = (p, b) => fetch(p, { method: 'POST', body: b });
-window.onerror = (m, s, l, c, e) => { post('/error', `${m} @${l}:${c} ${(e && e.stack) || ''}`); };
-window.onunhandledrejection = (e) => { post('/error', String(e.reason && (e.reason.stack || e.reason))); };
+// Gửi về app, tự thử lại khi mạng nội bộ chập chờn (Windows đôi lúc hết cổng tạm vài giây): 1 lần gửi hỏng không làm hỏng cả video.
+// Gửi lại cùng khung hình chỉ ghi đè file cũ nên an toàn. Tổng thời gian chờ ~17 giây.
+const post = async (p, b) => {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(p, { method: 'POST', body: b });
+      if (r.ok) return r;
+      throw new Error(`HTTP ${r.status} ${p}`);
+    } catch (e) {
+      if (i >= 11) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(2000, 100 * 2 ** i)));
+    }
+  }
+};
+window.onerror = (m, s, l, c, e) => { post('/error', `${m} @${l}:${c} ${(e && e.stack) || ''}`).catch(() => {}); };
+window.onunhandledrejection = (e) => { post('/error', String(e.reason && (e.reason.stack || e.reason))).catch(() => {}); };
 
 const spec = await (await fetch('/spec.json')).json();
 const W = 1080, H = 1920, FPS = spec.fps || 30;

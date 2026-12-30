@@ -197,7 +197,7 @@ pub async fn render_frames(browser: &Path, spec: &Value, work: &Path) -> Result<
             let st3 = st2.clone();
             tokio::spawn(async move {
                 if let Err(e) = handle(sock, st3).await {
-                    tracing::debug!("server 3D: {e:#}");
+                    tracing::warn!("Máy chủ dựng hình: {e:#}");
                 }
             });
         }
