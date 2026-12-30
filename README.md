@@ -36,8 +36,8 @@ Thêm thể loại mới: viết prompt trong `src/prompts/<id>.md` và khai bá
   App chưa ký chứng chỉ: Windows bấm *More info → Run anyway*; macOS chuột phải → *Open* lần đầu.
 - **Tự cập nhật**: mỗi lần mở, app kiểm tra bản mới (ký số bằng khoá `~/.tauri/shortpilot-updater.key`) và hiện
   nút “Cập nhật ngay”: tải, cài, tự mở lại.
-- **Phát hành bản mới**: tăng `version` trong `desktop/src-tauri/tauri.conf.json` (và `desktop/src-tauri/Cargo.toml`)
-  → GitHub → Actions → **Release desktop app** → Run workflow (~15 phút, build Mac + Windows, đăng lên shortpilot-releases).
+- **Phát hành bản mới**: chỉ cần push code lên `main` (đổi `src/`, `desktop/`, `Cargo.*`) → workflow **Build & release** tự build
+  macOS + Windows (~6 phút nhờ cache) và đăng lên shortpilot-releases; phiên bản tự tăng. Chỉnh build ở `desktop/ci/prepare.sh`.
 - **Build thẳng trên máy Windows** (không cần GitHub): `powershell -ExecutionPolicy Bypass -File desktop\build-windows.ps1`
   — lần đầu tự cài Rust + Build Tools + tauri-cli, các lần sau chỉ build phần thay đổi rồi mở bộ cài.
 
@@ -74,7 +74,7 @@ desktop/install-local.sh     # build và cài vào /Applications (macOS)
 cd desktop/src-tauri && cargo tauri build   # macOS → .app + .dmg ; Windows → .msi + .exe
 ```
 
-Build tự động: GitHub → Actions → **Build desktop app** → Run workflow (hoặc đẩy tag `v*`).
+Build tự động: mỗi lần push code, hoặc GitHub → Actions → **Build & release** → Run workflow.
 
 Kiểm thử nhanh một màn hình: `SHORTPILOT_SCREEN=settings|projects|log|project:<id> ./target/debug/shortpilot-desktop`.
 
