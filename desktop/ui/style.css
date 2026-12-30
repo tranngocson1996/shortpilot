@@ -179,3 +179,8 @@ details ol { margin: 4px 0 10px; padding-left: 20px; }
 @media (max-width: 1100px) { .pub-top { grid-template-columns: 1fr; } }
 input[type=time] { width: auto; color-scheme: light dark; }
 #pb-sched h3 { white-space: nowrap; }
+
+.mix { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 10px; }
+.mix-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); font-size: 13px; }
+.mix-row.on { border-color: var(--brand); background: var(--brand-soft); }
+.mix-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

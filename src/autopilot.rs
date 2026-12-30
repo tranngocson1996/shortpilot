@@ -127,6 +127,41 @@ fn pick(ideas: Vec<Idea>, n: usize) -> Vec<Idea> {
     out
 }
 
+/// Ghép ý tưởng với thể loại theo số lượng: repo cho review repo, tin khác cho các thể loại còn lại;
+/// xếp xen kẽ (vòng tròn) các thể loại
+fn assign(ideas: Vec<Idea>, mix: &[(String, usize)]) -> Vec<(Idea, String)> {
+    let (mut repos, mut news): (Vec<Idea>, Vec<Idea>) =
+        ideas.into_iter().partition(|i| i.template == "repo_review");
+    repos.reverse();
+    news.reverse();
+    let mut left: Vec<(String, usize)> = mix.to_vec();
+    let mut out = vec![];
+    loop {
+        let mut any = false;
+        for (t, n) in left.iter_mut() {
+            if *n == 0 {
+                continue;
+            }
+            let pool = if t == "repo_review" {
+                &mut repos
+            } else {
+                &mut news
+            };
+            if let Some(i) = pool.pop() {
+                out.push((i, t.clone()));
+                *n -= 1;
+                any = true;
+            } else {
+                *n = 0;
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+    out
+}
+
 impl Engine {
     /// Một lượt tự động. Trả về các dự án đã tạo.
     pub async fn autopilot_run(&self) -> Result<Vec<Project>> {
@@ -141,6 +176,10 @@ impl Engine {
         then: Option<&str>,
     ) -> Result<Vec<Project>> {
         let ap = self.cfg.autopilot.clone();
+        if count.is_none() && ap.mix.values().sum::<usize>() > 0 {
+            let mix: Vec<(String, usize)> = ap.mix.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            return self.autopilot_mix(&mix, then).await;
+        }
         let lang = if ap.language == "en" { "en" } else { "vi" };
         let seen: HashSet<String> = load_seen(&self.data_dir).into_keys().collect();
         tracing::info!("Tự động: quét nguồn (bỏ {} tin đã làm)", seen.len());
@@ -155,49 +194,9 @@ impl Engine {
             } else {
                 "it_news".into()
             };
-            let voice = Some(self.best_voice(lang));
-            tracing::info!("Tự động: viết kịch bản \"{}\" ({template})", idea.title);
-            let mut p = match self.new_from_idea(&idea, &template, 50, voice, lang).await {
-                Ok(p) => p,
-                Err(e) => {
-                    tracing::warn!("Tự động: bỏ qua \"{}\": {e:#}", idea.title);
-                    continue;
-                }
-            };
-            mark_seen(&self.data_dir, &idea.source_url);
-            p.auto = true;
-            p.save(&self.data_dir)?;
-            if ap.render {
-                let r = if ap.ab {
-                    self.render_ab(&p.id).await
-                } else {
-                    self.render(&p.id).await
-                };
-                match r {
-                    Ok(x) => p = x,
-                    Err(e) => tracing::warn!("Tự động: dựng \"{}\" lỗi: {e:#}", idea.title),
-                }
-                p = Project::load(&self.data_dir, &p.id).unwrap_or(p);
-                p.auto = true;
-                p.save(&self.data_dir)?;
-                if p.status == "done" || !p.variants.is_empty() {
-                    match then {
-                        Some("queue") => {
-                            if self.queue_post(&p.id).is_ok() {
-                                tracing::info!("Đã xếp lịch đăng: {}", idea.title);
-                            }
-                        }
-                        Some("review") => {
-                            if let Err(e) = self.send_for_review(&p.id).await {
-                                tracing::warn!("Không gửi được qua Telegram: {e:#}");
-                            }
-                        }
-                        Some(_) => {}
-                        None => self.after_auto_render(&p.id).await,
-                    }
-                }
+            if let Some(p) = self.make_from_idea(&idea, &template, lang, then).await? {
+                out.push(p);
             }
-            out.push(p);
         }
         let mut st = load_state(&self.data_dir);
         st.last_run = Local::now().to_rfc3339();
@@ -205,6 +204,125 @@ impl Engine {
         save_state(&self.data_dir, &st);
         tracing::info!("Tự động: xong {} video", out.len());
         Ok(out)
+    }
+
+    /// Tạo lô theo số lượng từng thể loại, vd [("it_news", 2), ("repo_review", 1), ("toon3d", 1)].
+    /// Repo lấy từ GitHub, thể loại khác lấy từ tin công nghệ hot; thứ tự xen kẽ để hàng chờ không liền 1 loại.
+    pub async fn autopilot_mix(
+        &self,
+        mix: &[(String, usize)],
+        then: Option<&str>,
+    ) -> Result<Vec<Project>> {
+        let ap = self.cfg.autopilot.clone();
+        let lang = if ap.language == "en" { "en" } else { "vi" };
+        let mix: Vec<(String, usize)> = mix
+            .iter()
+            .filter(|(t, n)| *n > 0 && script::template(t).map(|x| x.ready).unwrap_or(false))
+            .map(|(t, n)| (t.clone(), (*n).min(10)))
+            .collect();
+        let repos: usize = mix
+            .iter()
+            .filter(|(t, _)| t == "repo_review")
+            .map(|(_, n)| n)
+            .sum();
+        let others: usize = mix
+            .iter()
+            .filter(|(t, _)| t != "repo_review")
+            .map(|(_, n)| n)
+            .sum();
+        if repos + others == 0 {
+            anyhow::bail!("Chưa chọn số video nào");
+        }
+        let seen: HashSet<String> = load_seen(&self.data_dir).into_keys().collect();
+        tracing::info!(
+            "Tạo lô: {} (bỏ {} tin đã làm)",
+            mix.iter()
+                .map(|(t, n)| format!(
+                    "{n} {}",
+                    script::template(t).map(|x| x.name).unwrap_or_default()
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            seen.len()
+        );
+        let list = self
+            .find_ideas_mix(lang, &ap.hint, &seen, Some((repos, others)))
+            .await?;
+        let plan = assign(list.ideas, &mix);
+        if plan.len() < repos + others {
+            tracing::warn!(
+                "Chỉ tìm được {} / {} chủ đề phù hợp",
+                plan.len(),
+                repos + others
+            );
+        }
+        let mut out = vec![];
+        for (idea, template) in plan {
+            if let Some(p) = self.make_from_idea(&idea, &template, lang, then).await? {
+                out.push(p);
+            }
+        }
+        let mut st = load_state(&self.data_dir);
+        st.last_run = Local::now().to_rfc3339();
+        st.last_result = format!("{} video", out.len());
+        save_state(&self.data_dir, &st);
+        tracing::info!("Tạo lô: xong {} video", out.len());
+        Ok(out)
+    }
+
+    /// Viết kịch bản + dựng 1 video từ ý tưởng, rồi làm việc sau (`then`). None nếu bỏ qua.
+    async fn make_from_idea(
+        &self,
+        idea: &Idea,
+        template: &str,
+        lang: &str,
+        then: Option<&str>,
+    ) -> Result<Option<Project>> {
+        let ap = &self.cfg.autopilot;
+        let voice = Some(self.best_voice(lang));
+        tracing::info!("Tự động: viết kịch bản \"{}\" ({template})", idea.title);
+        let mut p = match self.new_from_idea(idea, template, 50, voice, lang).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("Tự động: bỏ qua \"{}\": {e:#}", idea.title);
+                return Ok(None);
+            }
+        };
+        mark_seen(&self.data_dir, &idea.source_url);
+        p.auto = true;
+        p.save(&self.data_dir)?;
+        if !ap.render {
+            return Ok(Some(p));
+        }
+        let r = if ap.ab {
+            self.render_ab(&p.id).await
+        } else {
+            self.render(&p.id).await
+        };
+        match r {
+            Ok(x) => p = x,
+            Err(e) => tracing::warn!("Tự động: dựng \"{}\" lỗi: {e:#}", idea.title),
+        }
+        p = Project::load(&self.data_dir, &p.id).unwrap_or(p);
+        p.auto = true;
+        p.save(&self.data_dir)?;
+        if p.status == "done" || !p.variants.is_empty() {
+            match then {
+                Some("queue") => {
+                    if self.queue_post(&p.id).is_ok() {
+                        tracing::info!("Đã xếp lịch đăng: {}", idea.title);
+                    }
+                }
+                Some("review") => {
+                    if let Err(e) = self.send_for_review(&p.id).await {
+                        tracing::warn!("Không gửi được qua Telegram: {e:#}");
+                    }
+                }
+                Some(_) => {}
+                None => self.after_auto_render(&p.id).await,
+            }
+        }
+        Ok(Some(p))
     }
 }
 
@@ -218,6 +336,35 @@ mod tests {
             template: k.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn assigns_by_type_interleaved() {
+        let v = vec![
+            idea("n1", "it_news"),
+            idea("r1", "repo_review"),
+            idea("n2", "it_explain"),
+            idea("n3", "it_news"),
+            idea("r2", "repo_review"),
+        ];
+        let mix = vec![
+            ("it_news".to_string(), 2),
+            ("repo_review".to_string(), 1),
+            ("toon3d".to_string(), 1),
+        ];
+        let got: Vec<(String, String)> = assign(v, &mix)
+            .into_iter()
+            .map(|(i, t)| (i.title, t))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("n1".into(), "it_news".into()),
+                ("r1".into(), "repo_review".into()),
+                ("n2".into(), "toon3d".into()),
+                ("n3".into(), "it_news".into()),
+            ]
+        );
     }
 
     #[test]

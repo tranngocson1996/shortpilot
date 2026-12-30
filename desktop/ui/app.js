@@ -665,16 +665,20 @@ function renderPublish() {
     <div style="margin-top:10px">Hôm nay: ${today}</div>
     <div class="muted small" style="margin-top:6px">Lượt tới: <b>${esc(OV.next)}</b> · ${fixed ? "giờ cố định" : "giờ ngẫu nhiên mỗi ngày, lẻ phút, cách nhau ≥ " + c.min_gap_minutes + " phút"} · các kênh đăng cách nhau vài phút</div>
     <label class="inline small" style="margin-top:8px"><input type="checkbox" id="pb-auto" ${c.auto ? "checked" : ""}>Video tự động làm xong thì tự xếp lịch đăng (không chờ duyệt)</label>`;
-  $("#pb-batch").innerHTML = `<h3 style="margin-top:0">Tạo lô video</h3>
-    <div class="row wrap" style="gap:10px">
-      <label class="inline">Tạo <select id="pb-n">${[1, 2, 3, 4, 5, 6, 8, 10].map((n) => `<option value="${n}" ${n === (CFG.autopilot.per_run || 3) ? "selected" : ""}>${n} video</option>`).join("")}</select></label>
+  const mix = batchMix();
+  const tpls = TEMPLATES.filter((t) => t.ready);
+  $("#pb-batch").innerHTML = `<div class="row between"><h3 style="margin:0">Tạo lô video</h3><span class="muted small" id="pb-total"></span></div>
+    <div class="mix">${tpls.map((t) => `<label class="mix-row${mix[t.id] ? " on" : ""}"><span>${esc(t.name)}<small class="muted"> · ${esc(t.group)}</small></span>
+      <select data-mix="${esc(t.id)}">${[0, 1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (mix[t.id] || 0) ? "selected" : ""}>${n}</option>`).join("")}</select></label>`).join("")}</div>
+    <div class="row wrap" style="gap:10px;margin-top:10px">
       <label class="inline">Xong thì <select id="pb-then">
         <option value="queue">xếp lịch đăng luôn</option>
         <option value="review" ${OV.telegram ? "" : "disabled"}>gửi Telegram để duyệt</option>
         <option value="none">để tôi duyệt ở đây</option></select></label>
+      <button class="btn primary" id="batch-go">Tạo lô video</button>
     </div>
-    <button class="btn primary" id="batch-go" style="margin-top:10px">Tạo lô video</button>
-    <div class="muted small" style="margin-top:8px">App quét tin hot + repo GitHub mới, AI chọn chủ đề, viết kịch bản và dựng từng video (mỗi video ~1–3 phút). Ngôn ngữ, thể loại theo <a href="#" data-go="settings">Cài đặt → Tự động</a>.</div>`;
+    <div class="muted small" style="margin-top:8px">Review repo lấy từ GitHub Trending / repo mới; các loại khác lấy từ tin công nghệ hot. Video xếp xen kẽ từng loại. Lựa chọn được nhớ cho lần sau và cho lượt tự động theo giờ.</div>`;
+  updateMixTotal();
   const tabs = [["pending", "Chờ duyệt", OV.pending], ["queue", "Hàng chờ đăng", OV.queue], ["posted", "Đã đăng", OV.posted]];
   $("#pb-tabs").innerHTML = tabs.map(([k, l, a]) => `<button data-tab="${k}" class="${PB_TAB === k ? "active" : ""}">${l} (${a.length})</button>`).join("");
   const list = { pending: OV.pending, queue: OV.queue, posted: OV.posted }[PB_TAB];
@@ -696,6 +700,21 @@ function renderPublish() {
   if (!can && PB_TAB !== "posted") $("#pb-list").insertAdjacentHTML("afterbegin", `<div class="card" style="border-color:var(--warning)">Chưa kết nối kênh đăng nào. Vào <a href="#" data-go="settings">Cài đặt → Kênh đăng</a> để kết nối YouTube / Page / TikTok.</div>`);
   bindPublishPage();
 }
+// số video từng loại mỗi lô (nhớ trong cài đặt)
+function batchMix() {
+  const m = CFG.autopilot.mix || {};
+  return Object.values(m).some((n) => n > 0) ? { ...m } : { it_news: 1, repo_review: 1, toon3d: 1 };
+}
+function readMix() {
+  return $$("[data-mix]").map((el) => [el.dataset.mix, +el.value]).filter(([, n]) => n > 0);
+}
+function updateMixTotal() {
+  const n = readMix().reduce((a, [, k]) => a + k, 0);
+  $("#pb-total").textContent = n ? `Tổng ${n} video` : "Chưa chọn video nào";
+  $("#batch-go").disabled = !n;
+  $("#batch-go").textContent = n ? `Tạo lô ${n} video` : "Tạo lô video";
+  $$("[data-mix]").forEach((el) => el.closest(".mix-row").classList.toggle("on", +el.value > 0));
+}
 function bindPublishPage() {
   const save = async () => {
     await invoke("save_settings", { config: CFG });
@@ -705,12 +724,15 @@ function bindPublishPage() {
   $("#pb-ws") && ($("#pb-ws").onchange = (e) => { CFG.publish.window_start = e.target.value; save(); });
   $("#pb-we") && ($("#pb-we").onchange = (e) => { CFG.publish.window_end = e.target.value; save(); });
   $("#pb-auto").onchange = (e) => { CFG.publish.auto = e.target.checked; save(); };
+  $$("[data-mix]").forEach((el) => (el.onchange = updateMixTotal));
   $("#batch-go").onclick = async () => {
-    const count = +$("#pb-n").value;
+    const mix = readMix();
     const then = $("#pb-then").value;
-    toast(`Bắt đầu tạo lô ${count} video, xem tiến độ ở thanh dưới`);
+    const n = mix.reduce((a, [, k]) => a + k, 0);
+    CFG.autopilot.mix = Object.fromEntries(mix);
+    toast(`Bắt đầu tạo lô ${n} video, xem tiến độ ở thanh dưới`);
     try {
-      await call("batch_create", { count, then }, (n) => `Xong lô ${n} video`);
+      await call("batch_create", { mix, then }, (k) => `Xong lô ${k} video`);
     } finally {
       PB_TAB = then === "queue" ? "queue" : "pending";
       loadPublish();
@@ -872,7 +894,7 @@ async function renderSettings() {
     <h2>Tự động (như PagePilot)</h2><div class="card">
       ${field("Bật tự động", "autopilot.enabled", "checkbox", { help: "Đến giờ app tự quét nguồn tin, bỏ tin đã làm, AI chọn chủ đề (trộn repo GitHub + tin công nghệ), viết kịch bản và dựng video. Đóng cửa sổ app vẫn chạy ở khay hệ thống." })}
       <div class="field"><label>Giờ chạy mỗi ngày</label><div><input type="text" id="ap-times" value="${esc((CFG.autopilot?.times || []).join(", "))}" placeholder="07:00, 19:00"></div></div>
-      ${field("Số video mỗi lượt", "autopilot.per_run", "number", { min: 1, max: 10 })}
+      ${Object.values(CFG.autopilot.mix || {}).some((n) => n > 0) ? `<div class="field"><label>Số video mỗi lượt</label><div class="small">${esc(Object.entries(CFG.autopilot.mix).filter(([, n]) => n > 0).map(([k, n]) => n + " " + (TEMPLATES.find((t) => t.id === k)?.name || k)).join(" · "))}</div><div class="help">Theo số lượng từng loại đã chọn ở trang Đăng bài → Tạo lô video.</div></div>` : field("Số video mỗi lượt", "autopilot.per_run", "number", { min: 1, max: 10 })}
       ${field("Dựng video luôn", "autopilot.render", "checkbox", { help: "Tắt thì chỉ viết kịch bản để bạn sửa rồi dựng" })}
       ${field("Dựng 3 bản hook A/B/C", "autopilot.ab", "checkbox")}
       ${field("Ngôn ngữ video", "autopilot.language", "select", { options: [["vi", "Tiếng Việt (giọng nam NamMinh)"], ["en", "English (giọng nam Mỹ Andrew)"]] })}

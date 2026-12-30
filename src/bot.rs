@@ -512,21 +512,26 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
             .await?;
         }
         "/batch" | "/lo" => {
+            // /batch 5 = 5 video trộn repo + tin; /batch (không số) = theo số lượng từng loại đã chọn trong app
             let n: usize = rest.parse().unwrap_or(0);
             let eng = engine(&dir)?;
-            let n = if n == 0 {
-                eng.cfg.autopilot.per_run.max(1)
+            let mix_total: usize = eng.cfg.autopilot.mix.values().sum();
+            let count = if n > 0 {
+                Some(n.min(10))
+            } else if mix_total > 0 {
+                None
             } else {
-                n.min(10)
+                Some(eng.cfg.autopilot.per_run.max(1))
             };
-            tg.send_text(&format!("🎬 Đang tạo lô {n} video (quét tin, viết, dựng). Xong video nào mình gửi video đó.")).await?;
+            let label = count.unwrap_or(mix_total);
+            tg.send_text(&format!("🎬 Đang tạo lô {label} video (quét tin, viết, dựng). Xong video nào mình gửi video đó.")).await?;
             let d2 = dir.clone();
             let v = runner
                 .run(
-                    format!("Tạo lô {n} video (Telegram)"),
+                    format!("Tạo lô {label} video (Telegram)"),
                     Box::pin(async move {
                         let eng = engine(&d2)?;
-                        eng.autopilot_batch(Some(n), Some("review"))
+                        eng.autopilot_batch(count, Some("review"))
                             .await
                             .map(|v| json!(v.len()))
                     }),

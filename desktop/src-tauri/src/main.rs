@@ -701,13 +701,26 @@ fn publish_overview(st: State<St>) -> Result<Value, String> {
     }))
 }
 
-/// Tạo lô N video (quét tin hot → viết → dựng). then: "queue" | "review" | "none"
+/// Tạo lô video theo số lượng từng thể loại (quét tin hot → viết → dựng). then: "queue" | "review" | "none".
+/// Lưu lại lựa chọn để lần sau và lượt tự động theo giờ dùng cùng tỉ lệ.
 #[tauri::command]
-async fn batch_create(st: State<'_, St>, count: usize, then: String) -> Result<Value, String> {
+async fn batch_create(
+    st: State<'_, St>,
+    mix: Vec<(String, usize)>,
+    then: String,
+) -> Result<Value, String> {
     let eng = st.engine()?;
-    job(&st, &format!("Tạo lô {count} video"), async move {
+    let total: usize = mix.iter().map(|(_, n)| n).sum();
+    if total == 0 {
+        return Err("Chọn ít nhất 1 video".into());
+    }
+    let keep = mix.clone();
+    eng.update_config(|c| c.autopilot.mix = keep.into_iter().collect())
+        .map_err(err)?;
+    let eng = st.engine()?;
+    job(&st, &format!("Tạo lô {total} video"), async move {
         let then = Some(then.as_str()).filter(|t| !t.is_empty());
-        eng.autopilot_batch(Some(count), then)
+        eng.autopilot_mix(&mix, then)
             .await
             .map(|v| json!(v.len()))
             .map_err(err)

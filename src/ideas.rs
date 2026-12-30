@@ -57,9 +57,27 @@ impl Engine {
         hint: &str,
         exclude: &std::collections::HashSet<String>,
     ) -> Result<IdeaList> {
+        self.find_ideas_mix(lang, hint, exclude, None).await
+    }
+
+    /// `want` = (số repo GitHub, số tin khác) cần có: AI chọn đủ từng loại; thiếu repo thì lấy thẳng từ GitHub
+    pub async fn find_ideas_mix(
+        &self,
+        lang: &str,
+        hint: &str,
+        exclude: &std::collections::HashSet<String>,
+        want: Option<(usize, usize)>,
+    ) -> Result<IdeaList> {
         tracing::info!("Gom tin hot (Google Trends, báo, Hacker News, GitHub)");
         let mut cands: Vec<Candidate> = sources::collect(&self.http, &self.cfg.sources).await;
         cands.retain(|c| !exclude.contains(&c.url));
+        let is_repo = |c: &Candidate| c.source.starts_with("GitHub");
+        // chỉ cần 1 loại thì bỏ hẳn loại kia khỏi danh sách để AI không chọn nhầm
+        match want {
+            Some((0, _)) => cands.retain(|c| !is_repo(c)),
+            Some((_, 0)) => cands.retain(is_repo),
+            _ => {}
+        }
         if cands.is_empty() {
             bail!("Không lấy được tin nào (kiểm tra mạng hoặc nguồn tin trong Cài đặt)");
         }
@@ -90,7 +108,7 @@ impl Engine {
         };
         let system = format!(
             "Bạn là biên tập viên nội dung video ngắn (TikTok, Shorts, Reels) cho kênh \"{}\". Người xem: {}.\n\
-             Nhiệm vụ: từ danh sách tin đang hot, chọn 8 tin có tiềm năng viral nhất VÀ hợp kênh, rồi nghĩ góc kể chuyện hấp dẫn xoay quanh tin đó \
+             Nhiệm vụ: từ danh sách tin đang hot, chọn {pick} có tiềm năng viral nhất VÀ hợp kênh, rồi nghĩ góc kể chuyện hấp dẫn xoay quanh tin đó \
              (câu chuyện, tình huống hài, giải thích dễ hiểu, bài học rút ra…). Ưu tiên tin công nghệ / AI / đời sống số; tin thể thao, giải trí chỉ chọn nếu có góc liên hệ thú vị với công nghệ hoặc người đi làm.\n\
              Không chọn tin về chính trị, tôn giáo, tai nạn thương tâm, nội dung người lớn.\n\
              Ngôn ngữ: {language}.\n\
@@ -98,7 +116,20 @@ impl Engine {
              source: số thứ tự [i] của tin gốc.",
             self.cfg.channel.name,
             self.cfg.channel.audience,
-            templates.join(", ")
+            templates.join(", "),
+            pick = match want {
+                None => "8 tin".to_string(),
+                Some((r, o)) => {
+                    let mut parts = vec![];
+                    if r > 0 {
+                        parts.push(format!("{} tin GitHub (nguồn ghi GitHub…)", r + 1));
+                    }
+                    if o > 0 {
+                        parts.push(format!("{} tin KHÁC GitHub (báo, Hacker News, Google Trends…)", o + 2));
+                    }
+                    format!("đúng {}", parts.join(" và "))
+                }
+            }
         );
         let user = format!(
             "{}Danh sách tin:\n{list}",
@@ -163,6 +194,30 @@ impl Engine {
                 })
             })
             .collect();
+        let mut ideas = ideas;
+        // AI chọn thiếu repo: lấy thêm thẳng từ danh sách GitHub (repo nhiều sao nằm trước)
+        if let Some((r, _)) = want {
+            let have = ideas.iter().filter(|i| i.template == "repo_review").count();
+            if have < r {
+                let used: std::collections::HashSet<String> =
+                    ideas.iter().map(|i| i.source_url.clone()).collect();
+                for c in cands
+                    .iter()
+                    .filter(|c| is_repo(c) && !used.contains(&c.url))
+                    .take(r - have)
+                {
+                    ideas.push(Idea {
+                        title: c.title.clone(),
+                        angle: sources::truncate(&c.summary, 200),
+                        why: c.source.clone(),
+                        template: "repo_review".into(),
+                        source_title: c.title.clone(),
+                        source_url: c.url.clone(),
+                        source_summary: c.summary.clone(),
+                    });
+                }
+            }
+        }
         tracing::info!("{provider} gợi ý {} chủ đề", ideas.len());
         let out = IdeaList {
             created: chrono::Local::now().to_rfc3339(),

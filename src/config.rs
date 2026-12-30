@@ -383,6 +383,9 @@ pub struct Autopilot {
     pub news_template: String,
     /// Ưu tiên chủ đề, ví dụ "AI, bảo mật"
     pub hint: String,
+    /// Số video từng thể loại mỗi lô / mỗi lượt tự động, vd {it_news = 2, repo_review = 1, toon3d = 1}.
+    /// Trống = theo `per_run` (trộn repo + tin công nghệ)
+    pub mix: std::collections::BTreeMap<String, usize>,
 }
 
 impl Default for Autopilot {
@@ -396,6 +399,7 @@ impl Default for Autopilot {
             language: "vi".into(),
             news_template: "it_news".into(),
             hint: String::new(),
+            mix: Default::default(),
         }
     }
 }
