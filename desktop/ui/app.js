@@ -673,7 +673,7 @@ function renderPublish() {
         <option value="review" ${OV.telegram ? "" : "disabled"}>gửi Telegram để duyệt</option>
         <option value="none">để tôi duyệt ở đây</option></select></label>
     </div>
-    <button class="btn primary" id="pb-go" style="margin-top:10px">Tạo lô video</button>
+    <button class="btn primary" id="batch-go" style="margin-top:10px">Tạo lô video</button>
     <div class="muted small" style="margin-top:8px">App quét tin hot + repo GitHub mới, AI chọn chủ đề, viết kịch bản và dựng từng video (mỗi video ~1–3 phút). Ngôn ngữ, thể loại theo <a href="#" data-go="settings">Cài đặt → Tự động</a>.</div>`;
   const tabs = [["pending", "Chờ duyệt", OV.pending], ["queue", "Hàng chờ đăng", OV.queue], ["posted", "Đã đăng", OV.posted]];
   $("#pb-tabs").innerHTML = tabs.map(([k, l, a]) => `<button data-tab="${k}" class="${PB_TAB === k ? "active" : ""}">${l} (${a.length})</button>`).join("");
@@ -705,7 +705,7 @@ function bindPublishPage() {
   $("#pb-ws") && ($("#pb-ws").onchange = (e) => { CFG.publish.window_start = e.target.value; save(); });
   $("#pb-we") && ($("#pb-we").onchange = (e) => { CFG.publish.window_end = e.target.value; save(); });
   $("#pb-auto").onchange = (e) => { CFG.publish.auto = e.target.checked; save(); };
-  $("#pb-go").onclick = async () => {
+  $("#batch-go").onclick = async () => {
     const count = +$("#pb-n").value;
     const then = $("#pb-then").value;
     toast(`Bắt đầu tạo lô ${count} video, xem tiến độ ở thanh dưới`);
