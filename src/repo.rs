@@ -128,14 +128,18 @@ html,body{{margin:0;background:#fff}} .markdown-body{{box-sizing:border-box;widt
     )
 }
 
-/// Chụp README (toàn trang) và lấy khung bao của từng đoạn `focus` (toạ độ px CSS)
+/// Chiều cao mỗi mảnh ảnh README (px CSS). Chụp cả trang dài trong 1 ảnh thì vượt giới hạn 16384 px của GPU
+/// (ảnh gấp đôi) → Edge/Chrome trả về ảnh trắng; mảnh nhỏ cũng tránh vượt cỡ gói DevTools (16 MB).
+pub const README_TILE: u32 = 1000;
+
+/// Chụp README (toàn trang, thành nhiều mảnh readme-00.png, readme-01.png…) và lấy khung bao của từng đoạn `focus` (toạ độ px CSS)
 pub async fn shoot(
     browser_bin: &Path,
     work: &Path,
     repo: &str,
     html: &str,
     focus: &[String],
-) -> Result<(std::path::PathBuf, f64, Vec<Option<[f64; 4]>>)> {
+) -> Result<(Vec<std::path::PathBuf>, f64, Vec<Option<[f64; 4]>>)> {
     let page = work.join("readme.html");
     std::fs::write(&page, readme_page(repo, html))?;
     let mut b = Browser::launch(browser_bin, work).await?;
@@ -173,13 +177,20 @@ pub async fn shoot(
             serde_json::to_string(focus)?
         );
         let rects: Vec<Option<[f64; 4]>> = serde_json::from_value(b.eval(&js).await?).unwrap_or_default();
-        let shot = b
-            .call("Page.captureScreenshot", json!({"format": "png", "captureBeyondViewport": true, "clip": {"x": 0, "y": 0, "width": README_W, "height": height, "scale": 1}}))
-            .await?;
-        let png = base64::engine::general_purpose::STANDARD.decode(shot["data"].as_str().unwrap_or(""))?;
-        let out = work.join("readme.png");
-        std::fs::write(&out, png)?;
-        Ok((out, height, rects))
+        let mut tiles = vec![];
+        let mut y = 0.0_f64;
+        while y < height {
+            let h = (height - y).min(f64::from(README_TILE));
+            let shot = b
+                .call("Page.captureScreenshot", json!({"format": "png", "captureBeyondViewport": true, "clip": {"x": 0, "y": y, "width": README_W, "height": h, "scale": 1}}))
+                .await?;
+            let png = base64::engine::general_purpose::STANDARD.decode(shot["data"].as_str().unwrap_or(""))?;
+            let out = work.join(format!("readme-{:02}.png", tiles.len()));
+            std::fs::write(&out, png)?;
+            tiles.push(out);
+            y += h;
+        }
+        Ok((tiles, height, rects))
     }
     .await;
     b.close().await;

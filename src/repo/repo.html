@@ -37,11 +37,22 @@ const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 const back = (t) => { t = clamp(t, 0, 1); const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 async function img(src) { const i = new Image(); i.src = src; await i.decode(); return i; }
 
-const readme = spec.readme ? await img(spec.readme.url) : null;
+// README chụp thành nhiều mảnh (ảnh quá dài bị GPU trả về trắng)
+const tiles = spec.readme ? await Promise.all(spec.readme.tiles.map(img)) : [];
 const avatar = spec.repo && spec.repo.avatar ? await img(spec.repo.avatar).catch(() => null) : null;
 const RW = spec.readme ? spec.readme.w : 860; // bề rộng README (px CSS); ảnh gấp đôi
 const RH = spec.readme ? spec.readme.h : 3000;
-const SC = readme ? readme.width / RW : 2;
+const SC = tiles.length ? tiles[0].width / RW : 2;
+const TH = spec.readme ? Math.round(spec.readme.tile_h * SC) : 1; // chiều cao mỗi mảnh (px ảnh)
+const view = document.createElement('canvas'), vg = view.getContext('2d');
+// ghép các mảnh trong tầm nhìn vào canvas đệm theo pixel nguyên (không hở mép giữa 2 mảnh) rồi mới thu phóng
+function drawReadme(left, top, vw, vh, x, y, w, h) {
+  const y0 = Math.floor(top * SC), need = Math.ceil(vh * SC) + 2, bw = Math.ceil(RW * SC);
+  if (view.width !== bw || view.height < need) { view.width = bw; view.height = need; }
+  vg.fillStyle = '#ffffff'; vg.fillRect(0, 0, view.width, view.height);
+  for (let i = Math.max(0, Math.floor(y0 / TH)); i < tiles.length && i * TH < y0 + need; i++) vg.drawImage(tiles[i], 0, i * TH - y0);
+  g.drawImage(view, left * SC, top * SC - y0, vw * SC, vh * SC, x, y, w, h);
+}
 
 // hạt sáng nền (cố định theo seed)
 let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
@@ -135,7 +146,7 @@ function browser(sd, t) {
   const drift = 1 + 0.03 * clamp((t - 0.9) / Math.max(sd.dur - 0.9, 0.1), 0, 1);
   const cam = { left: lerp(camEnd.left, target.left, m), top: lerp(camEnd.top, target.top, m), zoom: lerp(camEnd.zoom, target.zoom, m) * drift };
   const viewW = RW / cam.zoom, viewH = ((h - bar) / w) * viewW;
-  if (readme) g.drawImage(readme, cam.left * SC, cam.top * SC, viewW * SC, viewH * SC, x, y + bar, w, h - bar);
+  if (tiles.length) drawReadme(cam.left, cam.top, viewW, viewH, x, y + bar, w, h - bar);
   // khoanh đoạn quan trọng
   if (sd.rect && t > 0.85) {
     const [rx, ry, rw, rh] = sd.rect; const s = w / viewW;

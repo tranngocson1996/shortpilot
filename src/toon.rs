@@ -115,8 +115,17 @@ async fn handle(mut sock: tokio::net::TcpStream, st: Arc<Mutex<State>>) -> Resul
             "text/html; charset=utf-8",
             REPO_PAGE.as_bytes().to_vec(),
         ),
-        ("GET", "/file/readme.png") => {
-            let p = st.lock().unwrap().dir.join("readme.png");
+        // chỉ nhận readme-<số>.png (không cho đọc file khác)
+        ("GET", p)
+            if p.strip_prefix("/file/readme-")
+                .and_then(|x| x.strip_suffix(".png"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) =>
+        {
+            let p = st
+                .lock()
+                .unwrap()
+                .dir
+                .join(p.trim_start_matches("/file/"));
             ("200 OK", "image/png", std::fs::read(p).unwrap_or_default())
         }
         ("GET", "/three.module.min.js") => (

@@ -606,7 +606,7 @@ impl Engine {
             let mut readme = serde_json::Value::Null;
             if !html.is_empty() {
                 tracing::info!("Chụp README {}", info.full_name);
-                let (_, h, rects) =
+                let (tiles, h, rects) =
                     crate::repo::shoot(&browser, &work, &info.full_name, &html, &focus).await?;
                 for (k, v) in repo_scenes.iter_mut().enumerate() {
                     let r = rects.get(k).cloned().flatten();
@@ -615,7 +615,10 @@ impl Engine {
                     }
                     v["rect"] = serde_json::json!(r);
                 }
-                readme = serde_json::json!({"url": "/file/readme.png", "w": crate::repo::README_W, "h": h});
+                let urls: Vec<String> = (0..tiles.len())
+                    .map(|i| format!("/file/readme-{i:02}.png"))
+                    .collect();
+                readme = serde_json::json!({"tiles": urls, "tile_h": crate::repo::README_TILE, "w": crate::repo::README_W, "h": h});
             }
             let spec = serde_json::json!({"page": "repo.html", "fps": FPS, "lang": p.language, "handle": look.handle, "repo": info, "readme": readme, "scenes": repo_scenes});
             crate::toon::render_frames(&browser, &spec, &work).await?;
