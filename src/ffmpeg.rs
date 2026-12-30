@@ -99,7 +99,7 @@ impl Ff {
                 "-preset",
                 "medium",
                 "-crf",
-                "20",
+                "17",
                 "-profile:v",
                 "high",
             ]
@@ -114,7 +114,7 @@ impl Ff {
                 "-c:v",
                 "h264_videotoolbox",
                 "-b:v",
-                "10M",
+                "16M",
                 "-profile:v",
                 "high",
             ]
@@ -125,7 +125,7 @@ impl Ff {
                 "-preset",
                 "p5",
                 "-cq",
-                "21",
+                "18",
                 "-b:v",
                 "0",
             ]

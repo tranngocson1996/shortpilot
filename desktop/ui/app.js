@@ -755,6 +755,7 @@ async function renderSettings() {
       ${field("Hiệu ứng âm thanh", "video.sfx", "checkbox", { help: "Whoosh khi chuyển cảnh, pop khi hiện ý mới, tiếng gõ phím khi hiện code. Muốn dùng âm thanh riêng: thả file whoosh / pop / click / boom / ding (.wav/.mp3) vào thư mục sfx trong thư mục dữ liệu." })}
       ${field("Âm lượng hiệu ứng", "video.sfx_volume", "range", { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
       ${field("Thanh tiến độ", "video.progress_bar", "checkbox", { help: "Thanh mảnh chạy ở mép trên, giúp người xem biết còn bao lâu" })}
+      ${field("Đăng YouTube bản 2K", "video.youtube_2k", "checkbox", { help: "Lúc đăng YouTube, app tạo thêm bản 1440×2560. YouTube nén video từ 1440p bằng chuẩn tốt hơn (VP9) nên chữ và hình nét hơn hẳn bản 1080p. Facebook, TikTok vẫn dùng bản 1080p (đúng chuẩn của họ)." })}
       ${field("Bộ mã hoá", "video.encoder", "select", { options: [["auto", "Tự động (dùng phần cứng nếu có)"], ["libx264", "libx264 (phần mềm, ổn định)"]] })}
     </div>
     <h2>Video nền</h2><div class="card">

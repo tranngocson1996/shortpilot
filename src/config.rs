@@ -269,6 +269,8 @@ pub struct VideoCfg {
     pub sfx_volume: f32,
     /// Thanh tiến độ chạy ở mép trên video
     pub progress_bar: bool,
+    /// Đăng YouTube bằng bản 2K (1440×2560): YouTube nén bằng VP9 cho video ≥1440p nên xem nét hơn hẳn
+    pub youtube_2k: bool,
 }
 
 impl Default for VideoCfg {
@@ -287,6 +289,7 @@ impl Default for VideoCfg {
             sfx: true,
             sfx_volume: 0.6,
             progress_bar: true,
+            youtube_2k: true,
         }
     }
 }

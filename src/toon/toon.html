@@ -542,7 +542,7 @@ for (const sd of spec.scenes) {
       const [sx, sy] = headTop(c);
       drawBubble(says[i], sx, sy, t - (sd.bubble_at || 0.4) - i * 0.25, chars.length === 2 ? (i === 0 ? -1 : 1) : 0);
     });
-    const blob = await new Promise((res) => out.toBlob(res, 'image/jpeg', 0.92));
+    const blob = await new Promise((res) => out.toBlob(res, 'image/jpeg', 0.97));
     await post(`/frame/${sd.idx}/${f}`, blob);
   }
   // dọn bộ nhớ

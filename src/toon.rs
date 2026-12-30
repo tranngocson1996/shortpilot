@@ -274,7 +274,7 @@ pub async fn encode_scene(ff: &Ff, work: &Path, idx: usize, out: &Path) -> Resul
         "-preset".into(),
         "veryfast".into(),
         "-crf".into(),
-        "16".into(),
+        "10".into(),
         "-pix_fmt".into(),
         "yuv420p".into(),
         out.to_string_lossy().to_string(),

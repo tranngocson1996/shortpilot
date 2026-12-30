@@ -334,7 +334,18 @@ impl Engine {
                     category_id: &c.youtube.category_id,
                     language: if p.language == "en" { "en" } else { "vi" },
                 };
-                let id = youtube::upload(&self.http, &tok, video, &u).await?;
+                let file = if self.cfg.video.youtube_2k {
+                    match self.youtube_video(p, video).await {
+                        Ok(f) => f,
+                        Err(e) => {
+                            tracing::warn!("{e:#}, đăng bản 1080p");
+                            video.to_path_buf()
+                        }
+                    }
+                } else {
+                    video.to_path_buf()
+                };
+                let id = youtube::upload(&self.http, &tok, &file, &u).await?;
                 let mut note = None;
                 if let Some(t) = &thumb {
                     tracing::info!("YouTube: chờ xử lý video để đặt ảnh bìa…");
@@ -444,30 +455,36 @@ impl Engine {
         }
         let out = p.dir(&self.data_dir).join("telegram.mp4");
         let ff = crate::ffmpeg::Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir)?;
-        let crf = if size > 120 * 1024 * 1024 { "32" } else { "28" };
+        // giữ 1080p, chia bitrate cho vừa 46 MB (Bot API giới hạn 50 MB)
+        let dur = if p.duration > 1.0 { p.duration } else { 60.0 };
+        let kbps = ((46.0 * 8192.0 / dur) as u64)
+            .saturating_sub(128)
+            .clamp(1500, 9000);
         let args: Vec<String> = [
-            "-y",
-            "-i",
-            &v.to_string_lossy(),
-            "-vf",
-            "scale=720:-2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            crf,
-            "-c:a",
-            "aac",
-            "-b:a",
-            "96k",
-            "-movflags",
-            "+faststart",
-            &out.to_string_lossy(),
+            "-y".to_string(),
+            "-i".into(),
+            v.to_string_lossy().to_string(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "veryfast".into(),
+            "-b:v".into(),
+            format!("{kbps}k"),
+            "-maxrate".into(),
+            format!("{}k", kbps * 12 / 10),
+            "-bufsize".into(),
+            format!("{}k", kbps * 2),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "128k".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            out.to_string_lossy().to_string(),
         ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        .to_vec();
         ff.run(&args).await?;
         Ok(out)
     }

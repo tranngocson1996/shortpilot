@@ -70,11 +70,23 @@ fn fontdb() -> Arc<usvg::fontdb::Database> {
 }
 
 pub fn render_png(svg: &str, w: u32, h: u32, out: &Path) -> Result<()> {
+    render_png_scaled(svg, w, h, 1.0, out)
+}
+
+pub fn render_png_scaled(svg: &str, w: u32, h: u32, scale: f32, out: &Path) -> Result<()> {
     let mut opt = usvg::Options::default();
     opt.fontdb = fontdb();
     let tree = usvg::Tree::from_str(svg, &opt)?;
-    let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| anyhow!("không tạo được ảnh"))?;
-    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let (pw, ph) = (
+        (w as f32 * scale).round() as u32,
+        (h as f32 * scale).round() as u32,
+    );
+    let mut pixmap = tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| anyhow!("không tạo được ảnh"))?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
     pixmap.save_png(out)?;
     Ok(())
 }

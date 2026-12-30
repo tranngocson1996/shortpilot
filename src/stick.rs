@@ -1,6 +1,6 @@
 //! Cảnh người que: 1–2 nhân vật vẽ nét mực trên nền giấy, có tư thế, biểu cảm, bóng thoại,
 //! miệng mấp máy khi nói, đạo cụ là icon. Vẽ bằng SVG như các cảnh khác.
-use crate::scene::{self, esc, icon_tile, render_png, svg_doc, wrap, Look, SceneFrames, H, W};
+use crate::scene::{self, esc, icon_tile, svg_doc, wrap, Look, SceneFrames, H, W};
 use crate::script::{Actor, Scene};
 use crate::sfx::Sfx;
 use anyhow::Result;
@@ -350,7 +350,7 @@ pub fn frames(
         if look.paper {
             svg = scene::paper_ink(&svg);
         }
-        render_png(&svg, W, H, &p)?;
+        scene::render_png(&svg, W, H, &p)?;
         out.push((p.clone(), d));
         Ok(p)
     };

@@ -324,6 +324,51 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Bản 2K (1440×2560) để đăng YouTube: phóng to bằng lanczos, bitrate cao. YouTube xếp video ≥1440p vào
+    /// bộ nén VP9/AV1 nên chữ và hình nét hơn nhiều so với bản 1080p (nén AVC).
+    pub async fn youtube_video(&self, p: &Project, video: &std::path::Path) -> Result<PathBuf> {
+        let out = p.dir(&self.data_dir).join("youtube-2k.mp4");
+        let fresh = std::fs::metadata(&out)
+            .and_then(|o| Ok(o.modified()? >= std::fs::metadata(video)?.modified()?))
+            .unwrap_or(false);
+        if fresh {
+            return Ok(out);
+        }
+        tracing::info!("YouTube: tạo bản 2K (1440×2560) cho nét hơn…");
+        let ff = crate::ffmpeg::Ff::new(&self.cfg.tools.ffmpeg, &self.data_dir)?;
+        let args: Vec<String> = [
+            "-y",
+            "-i",
+            &video.to_string_lossy(),
+            "-vf",
+            "scale=1440:2560:flags=lanczos",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "16",
+            "-profile:v",
+            "high",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            &out.to_string_lossy(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        ff.run(&args)
+            .await
+            .context("không tạo được bản 2K cho YouTube")?;
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

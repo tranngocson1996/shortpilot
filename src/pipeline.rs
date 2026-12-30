@@ -951,7 +951,7 @@ pub async fn hooks_reel(
         s("-preset"),
         s("veryfast"),
         s("-crf"),
-        s("20"),
+        s("10"),
         s("-pix_fmt"),
         s("yuv420p"),
         s("-c:a"),
@@ -1046,16 +1046,17 @@ fn segment_args(
             format!("(ih-ih/zoom)*(0.75-0.5*on/{f})"),
         ),
     };
+    // phóng 2× bằng lanczos rồi zoompan thu về 1080×1920: máy quay chạy mượt (nửa điểm ảnh) mà vẫn nét
     let camera = format!(
-        "scale=1620:2880,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='{y}':d=1:s=1080x1920:fps={FPS}"
+        "scale=2160:3840:flags=lanczos,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='{y}':d=1:s=1080x1920:fps={FPS}"
     );
-    let cover = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1";
+    let cover = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1";
     let (input, bgf): (Vec<String>, String) = match media {
         Some(Media::Video(p)) => (vec![s("-stream_loop"), s("-1"), s("-t"), format!("{d:.3}"), s("-i"), p.to_string_lossy().to_string()], format!("[0:v]{cover},fps={FPS}[bg]")),
         Some(Media::Image(p)) => (
             vec![s("-loop"), s("1"), s("-framerate"), s(FPS), s("-t"), format!("{d:.3}"), s("-i"), p.to_string_lossy().to_string()],
             // ảnh tĩnh: zoom chậm (Ken Burns) cho đỡ đơ
-            format!("[0:v]{cover},scale=1620:2880,zoompan=z='min(1+0.10*on/{frames},1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={FPS}[bg]"),
+            format!("[0:v]{cover},scale=2160:3840:flags=lanczos,zoompan=z='min(1+0.10*on/{frames},1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={FPS}[bg]"),
         ),
         None => (vec![s("-loop"), s("1"), s("-framerate"), s(FPS), s("-t"), format!("{d:.3}"), s("-i"), bg.to_string_lossy().to_string()], format!("[0:v]fps={FPS},setsar=1[bg]")),
     };
@@ -1082,7 +1083,7 @@ fn segment_args(
         s("-preset"),
         s("veryfast"),
         s("-crf"),
-        s("16"),
+        s("10"),
         s("-pix_fmt"),
         s("yuv420p"),
         s("-an"),
@@ -1140,7 +1141,7 @@ fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path) -> Vec<String> {
         s("-preset"),
         s("veryfast"),
         s("-crf"),
-        s("16"),
+        s("10"),
         s("-pix_fmt"),
         s("yuv420p"),
         out.to_string_lossy().to_string(),

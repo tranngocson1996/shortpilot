@@ -302,7 +302,7 @@ for (const sd of spec.scenes) {
     else if (sd.kind === 'outro') sceneOutro(sd, t);
     else endCam = sceneReadme(sd, t).end;
     handle();
-    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92));
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.97));
     await post(`/frame/${sd.idx}/${f}`, blob);
   }
   if (endCam) camEnd = endCam;
