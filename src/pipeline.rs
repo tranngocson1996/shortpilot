@@ -70,6 +70,32 @@ impl Engine {
         &self.llm
     }
 
+    /// Giọng mặc định cho video mới (luôn giọng nam):
+    /// - bạn đã chọn giọng khác trong Cài đặt → dùng giọng đó;
+    /// - có Google TTS key → Google Chirp3-HD (giọng nam Charon, tự nhiên nhất trong các giọng có sẵn);
+    /// - không thì Edge NamMinh (tiếng Việt) / Andrew (tiếng Anh Mỹ).
+    pub fn best_voice(&self, lang: &str) -> String {
+        let google = !self.cfg.secrets.google_tts_key.trim().is_empty();
+        if lang == "en" {
+            return if google {
+                "en-US-Chirp3-HD-Charon".into()
+            } else {
+                script::EN_MALE.into()
+            };
+        }
+        let mine = self.cfg.voice.voice.trim();
+        let chosen = !mine.is_empty()
+            && mine != script::VI_MALE
+            && (mine.starts_with("vi-") || mine.starts_with("bambu:") || mine.starts_with("el:"));
+        if chosen {
+            mine.to_string()
+        } else if google {
+            "vi-VN-Chirp3-HD-Charon".into()
+        } else {
+            script::VI_MALE.into()
+        }
+    }
+
     /// Tạo dự án mới và nhờ AI viết kịch bản
     pub async fn new_project(
         &self,
@@ -82,14 +108,14 @@ impl Engine {
         if topic.trim().is_empty() {
             bail!("Chưa nhập chủ đề");
         }
-        let t = script::template(template)?;
+        script::template(template)?;
         let mut p = Project::new(topic, template, seconds);
         let lang = if language == "en" { "en" } else { "vi" };
         p.language = lang.to_string();
         p.voice = Some(
             voice
                 .filter(|v| !v.trim().is_empty())
-                .unwrap_or_else(|| script::default_voice(&t, lang)),
+                .unwrap_or_else(|| self.best_voice(lang)),
         );
         tracing::info!("Đang viết kịch bản: {}", p.topic);
         let mut topic_ai = topic.to_string();
@@ -385,7 +411,61 @@ impl Engine {
                 (path, sp.duration, sents, words)
             }
         };
+        // phụ đề khớp từng chữ: nghe lại giọng đọc bằng TinyASR (1 lần, lưu vào cache)
+        let words = if self.cfg.voice.asr_align {
+            match std::fs::read_to_string(work.join(format!("voice-{key}.asr.json")))
+                .ok()
+                .and_then(|s| serde_json::from_str::<Vec<Word>>(&s).ok())
+            {
+                Some(ws) => ws,
+                None => match self
+                    .asr_words(&audio_path, &v.voice, &full, audio_dur)
+                    .await
+                {
+                    Ok(Some(ws)) => {
+                        let _ = std::fs::write(
+                            work.join(format!("voice-{key}.asr.json")),
+                            serde_json::to_string(&ws).unwrap_or_default(),
+                        );
+                        ws
+                    }
+                    Ok(None) => {
+                        tracing::warn!("TinyASR: nghe lại không khớp kịch bản, giữ mốc phụ đề cũ");
+                        words
+                    }
+                    Err(e) => {
+                        tracing::warn!("TinyASR lỗi, giữ mốc phụ đề cũ: {e:#}");
+                        words
+                    }
+                },
+            }
+        } else {
+            words
+        };
         Ok((audio_path, audio_dur, sentences, words))
+    }
+
+    /// Nghe lại file giọng đọc, khớp với chữ kịch bản → mốc từng chữ (None nếu khớp kém)
+    async fn asr_words(
+        &self,
+        audio: &Path,
+        voice: &str,
+        text: &str,
+        duration: f64,
+    ) -> Result<Option<Vec<Word>>> {
+        let ff = crate::ffmpeg::ensure(&self.cfg.tools.ffmpeg, &self.data_dir, &self.http).await?;
+        let lang = crate::asr::lang_of(voice, text);
+        let t = std::time::Instant::now();
+        let heard = crate::asr::transcribe(&self.http, &self.data_dir, &ff, audio, lang).await?;
+        let out = crate::asr::align(text, &heard, duration);
+        if out.is_some() {
+            tracing::info!(
+                "TinyASR: căn phụ đề {} chữ theo giọng thật ({:.1}s)",
+                heard.len(),
+                t.elapsed().as_secs_f64()
+            );
+        }
+        Ok(out)
     }
 
     /// Dựng 1 video từ kịch bản `sc` ra file `out_name` trong thư mục dự án.

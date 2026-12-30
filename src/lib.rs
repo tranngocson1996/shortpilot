@@ -1,4 +1,5 @@
 //! ShortPilot: sản xuất video ngắn bằng AI. Thư viện dùng chung cho CLI và app desktop.
+pub mod asr;
 pub mod autopilot;
 pub mod bambu;
 pub mod bot;

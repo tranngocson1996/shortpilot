@@ -43,6 +43,7 @@ const voiceOptions = (sel, lang) => {
   return list.map(([id, l]) => `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
 };
 const EN_VOICE = "en-US-AndrewMultilingualNeural";
+let BEST = {}; // giọng mặc định hay nhất có sẵn theo ngôn ngữ (backend chọn)
 const STATUS = {
   draft: ["Nháp", "neutral"],
   ready: ["Có kịch bản", "info"],
@@ -80,7 +81,7 @@ function go(page) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "p-" + page));
   if (page === "projects") loadProjects();
   if (page === "ideas") loadIdeas();
-  if (page === "settings") invoke("get_settings").then((x) => { CFG = x.config; renderSettings(); });
+  if (page === "settings") invoke("get_settings").then((x) => { CFG = x.config; BEST = x.best_voice || {}; renderSettings(); });
   if (page === "log") pollLogs();
 }
 document.addEventListener("click", (e) => {
@@ -121,7 +122,7 @@ function renderTemplates() {
     $("#topic").placeholder = t?.id === "repo_review" ? "Dán link repo, ví dụ: https://github.com/opendatalab/MinerU (có thể thêm ghi chú: review cho người mới, nhấn mạnh bảo mật…)" : "Ví dụ: Docker là gì? Giải thích cho người mới bằng ví dụ đời thường";
     // mỗi thể loại có giọng hợp sẵn (IT: giọng nam), người dùng vẫn đổi được
     const lang = $("#lang").value;
-    $("#voice").innerHTML = voiceOptions(lang === "en" ? EN_VOICE : t?.voice || CFG.voice.voice, lang);
+    $("#voice").innerHTML = voiceOptions(BEST[lang] || (lang === "en" ? EN_VOICE : CFG.voice.voice), lang);
   };
   $("#tpl").onchange = desc;
   $("#lang").onchange = desc;
@@ -583,7 +584,7 @@ $("#id-list").onclick = async (e) => {
   const template = $('[data-f="tpl"]', card).value;
   const lang = IDEAS.language || "vi";
   const t = TEMPLATES.find((x) => x.id === template);
-  const voice = lang === "en" ? EN_VOICE : t?.voice || CFG.voice.voice;
+  const voice = BEST[lang] || (lang === "en" ? EN_VOICE : CFG.voice.voice);
   const p = await call("new_from_idea", { idea, template, seconds: +$('[data-f="secs"]', card).value, voice, language: lang });
   await openProject(p.id);
   toast("Kịch bản xong. Sửa nếu cần rồi bấm \"Dựng video\".");
@@ -722,6 +723,8 @@ async function renderSettings() {
       ${field("Google TTS API key", "secrets.google_tts_key", "password", { help: "Tuỳ chọn. Thêm nhiều giọng nam/nữ tiếng Việt ổn định (Wavenet, Neural2), miễn phí 1 triệu ký tự/tháng. Google Cloud Console → bật Text-to-Speech API → Credentials → API key. Nhập xong bấm “Tải lại danh sách giọng”.", after: ` <button class="btn" id="v-reload" style="margin-top:6px">Tải lại danh sách giọng</button>` })}
       ${field("ElevenLabs API key", "secrets.elevenlabs_key", "password", { help: "Tuỳ chọn. Giọng tự nhiên nhất (tiếng Việt và tiếng Anh), gói free ~10.000 ký tự/tháng (khoảng 10 video). elevenlabs.io → Profile → API Keys." })}
       ${field("Tốc độ", "voice.rate", "range", { min: -30, max: 40, step: 5, fmt: (v) => v })}
+      ${field("Phụ đề khớp từng chữ", "voice.asr_align", "checkbox", { help: "Nghe lại giọng đọc ngay trên máy bằng TinyASR (Telegram, miễn phí) để chữ trên phụ đề sáng đúng lúc đọc. Lần đầu tải gói tiếng Việt ~37 MB, mỗi video chỉ thêm khoảng 1 giây." })}
+      <div class="field"><label>Video mới dùng giọng</label><div class="small">${esc(voiceLabel(BEST.vi || ""))} · ${esc(voiceLabel(BEST.en || ""))}</div><div class="help">Luôn là giọng nam. Có Google TTS key mà vẫn để giọng NamMinh thì app tự dùng giọng Google Chirp3-HD (nam, tự nhiên nhất). Chọn giọng khác ở trên thì app theo lựa chọn của bạn.</div></div>
       <div class="field"><label>Nghe thử</label><div class="row"><input type="text" id="v-text" value="Xin chào, đây là giọng đọc cho video của bạn."><button class="btn" id="v-play">▶ Nghe</button></div></div>
     </div>
     <h2>Video</h2><div class="card">
@@ -1117,6 +1120,7 @@ $("#upd-go").onclick = installUpdate;
 (async function init() {
   const s = await call("get_settings");
   CFG = s.config;
+  BEST = s.best_voice || {};
   TEMPLATES = s.templates;
   KINDS = s.scene_kinds;
   MUSIC = s.music || [];

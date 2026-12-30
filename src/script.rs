@@ -343,6 +343,9 @@ pub fn words_for(seconds: u32, lang: &str) -> u32 {
     (seconds as f32 * wps).round() as u32
 }
 
+/// Giọng nam tiếng Việt mặc định (Edge, miễn phí)
+pub const VI_MALE: &str = MALE;
+
 /// Giọng nam tiếng Anh Mỹ mặc định (Edge, rất tự nhiên)
 pub const EN_MALE: &str = "en-US-AndrewMultilingualNeural";
 

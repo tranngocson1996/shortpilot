@@ -62,6 +62,9 @@ enum Cmd {
         text: String,
         #[arg(long, default_value = "say.mp3")]
         out: PathBuf,
+        /// Giọng (mặc định theo Cài đặt), ví dụ bambu:vi_nam1_bac
+        #[arg(long)]
+        voice: Option<String>,
     },
     /// Gợi ý chủ đề từ tin hot (Google Trends, báo, Hacker News, GitHub)
     Ideas {
@@ -88,6 +91,14 @@ enum Cmd {
     Thumb {
         id: String,
         /// Chữ trên ảnh bìa, "dòng trắng|dòng màu" (mặc định lấy chữ cảnh mở đầu)
+        #[arg(long)]
+        text: Option<String>,
+    },
+    /// Nghe file âm thanh bằng TinyASR (trên máy), in từng từ kèm mốc thời gian; --text để thử khớp với kịch bản
+    Asr {
+        file: PathBuf,
+        #[arg(long, default_value = "vi")]
+        lang: String,
         #[arg(long)]
         text: Option<String>,
     },
@@ -205,13 +216,13 @@ async fn main() -> Result<()> {
                 println!("{:28} {:7} {}", v.id, v.gender, v.name);
             }
         }
-        Cmd::Say { text, out } => {
+        Cmd::Say { text, out, voice } => {
             let v = &eng.cfg.voice;
             let sp = shortpilot::tts::speak_any(
                 &eng.http,
                 &shortpilot::tts::Keys::from(&eng.cfg),
                 &text,
-                &v.voice,
+                voice.as_deref().unwrap_or(&v.voice),
                 &v.rate,
                 &v.pitch,
             )
@@ -290,6 +301,36 @@ async fn main() -> Result<()> {
                 p.save(&dir)?;
             }
             println!("{}", eng.make_thumbnail(&id).await?.display());
+        }
+        Cmd::Asr { file, lang, text } => {
+            let ff = shortpilot::ffmpeg::ensure(&eng.cfg.tools.ffmpeg, &dir, &eng.http).await?;
+            let t = std::time::Instant::now();
+            let ws = shortpilot::asr::transcribe(&eng.http, &dir, &ff, &file, &lang).await?;
+            println!(
+                "nghe xong {} từ trong {:.2}s",
+                ws.len(),
+                t.elapsed().as_secs_f64()
+            );
+            println!(
+                "{}",
+                ws.iter()
+                    .map(|w| format!("{}@{:.2}", w.text, w.start))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            if let Some(text) = text {
+                let dur = ws.last().map(|w| w.end).unwrap_or(0.0);
+                match shortpilot::asr::align(&text, &ws, dur) {
+                    Some(a) => println!(
+                        "KHỚP: {}",
+                        a.iter()
+                            .map(|w| format!("{}@{:.2}", w.text, w.start))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    ),
+                    None => println!("KHỚP: không đủ tin cậy"),
+                }
+            }
         }
         Cmd::SendTelegram { id } => eng.send_for_review(&id).await?,
         Cmd::Bot => {

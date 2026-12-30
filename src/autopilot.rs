@@ -145,9 +145,7 @@ impl Engine {
             } else {
                 "it_news".into()
             };
-            let voice = script::template(&template)
-                .ok()
-                .map(|t| script::default_voice(&t, lang));
+            let voice = Some(self.best_voice(lang));
             tracing::info!("Tự động: viết kịch bản \"{}\" ({template})", idea.title);
             let mut p = match self.new_from_idea(&idea, &template, 50, voice, lang).await {
                 Ok(p) => p,

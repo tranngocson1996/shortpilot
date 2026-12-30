@@ -4,7 +4,7 @@ use crate::config::Config;
 use crate::project::Project;
 use crate::publish::label;
 use crate::telegram::Tg;
-use crate::{autopilot, script, Engine};
+use crate::{autopilot, Engine};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -38,6 +38,7 @@ impl Runner for Serial {
 
 const HELP: &str = "ShortPilot bot\n\n\
 ✍️ Nhắn 1 chủ đề (vd: Docker là gì) → làm video\n\
+🎙 Hoặc gửi tin nhắn thoại nói chủ đề / góp ý\n\
 🔗 Nhắn link GitHub → video review repo\n\
 ↩️ Reply vào video + góp ý → viết lại và dựng lại\n\n\
 /ideas – chủ đề hot, bấm số để làm\n\
@@ -237,9 +238,7 @@ fn make_video(
             None if crate::repo::parse_repo(&topic).is_some() => "repo_review".into(),
             None => "it_explain".into(),
         };
-        let voice = script::template(&template)
-            .ok()
-            .map(|t| script::default_voice(&t, lang));
+        let voice = Some(eng.best_voice(lang));
         let secs = eng.cfg.video.target_seconds.max(30);
         tg.typing("typing").await;
         let p = match &idea {
@@ -383,7 +382,42 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
     if msg["chat"]["id"].as_i64() != Some(tg.chat_id) {
         return Ok(());
     }
-    let text = msg["text"].as_str().unwrap_or("").trim().to_string();
+    let mut text = msg["text"].as_str().unwrap_or("").trim().to_string();
+    // tin nhắn thoại: nghe bằng TinyASR trên máy rồi xử lý như chữ
+    let voice_id = msg["voice"]["file_id"]
+        .as_str()
+        .or(msg["audio"]["file_id"].as_str());
+    if text.is_empty() {
+        if let Some(fid) = voice_id {
+            tg.typing("typing").await;
+            let eng = engine(&dir)?;
+            let bytes = tg.download(fid).await?;
+            let tmp =
+                std::env::temp_dir().join(format!("sp-tg-{}.ogg", uuid::Uuid::new_v4().simple()));
+            std::fs::write(&tmp, bytes)?;
+            let ff = crate::ffmpeg::ensure(&eng.cfg.tools.ffmpeg, &dir, &eng.http).await?;
+            let lang = if eng.cfg.autopilot.language == "en" {
+                "en"
+            } else {
+                "vi"
+            };
+            let heard = crate::asr::transcribe(&eng.http, &dir, &ff, &tmp, lang).await;
+            let _ = std::fs::remove_file(&tmp);
+            text = heard?
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim()
+                .to_string();
+            if text.is_empty() {
+                tg.send_text("🎙 Không nghe rõ, nói lại giúp mình nhé.")
+                    .await?;
+                return Ok(());
+            }
+            tg.send_text(&format!("🎙 Nghe được: {text}")).await?;
+        }
+    }
     if text.is_empty() {
         return Ok(());
     }

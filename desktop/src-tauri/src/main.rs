@@ -166,7 +166,12 @@ where
 fn get_settings(st: State<St>) -> Result<Value, String> {
     let cfg = Config::load_or_default(&st.cfg_path()).map_err(err)?;
     let ff = ffmpeg::locate(&cfg.tools.ffmpeg, &st.data_dir);
+    let best = st
+        .engine()
+        .map(|e| json!({"vi": e.best_voice("vi"), "en": e.best_voice("en")}))
+        .unwrap_or_default();
     Ok(json!({
+        "best_voice": best,
         "config": cfg,
         "data_dir": st.data_dir,
         "templates": script::templates(),

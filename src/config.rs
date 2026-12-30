@@ -218,6 +218,8 @@ pub struct VoiceCfg {
     pub rate: String,
     /// Cao độ, ví dụ "+0Hz"
     pub pitch: String,
+    /// Nghe lại giọng đọc bằng TinyASR (trên máy) để phụ đề khớp từng chữ
+    pub asr_align: bool,
 }
 
 impl Default for VoiceCfg {
@@ -227,6 +229,7 @@ impl Default for VoiceCfg {
             voice: "vi-VN-HoaiMyNeural".into(),
             rate: "+20%".into(),
             pitch: "+0Hz".into(),
+            asr_align: true,
         }
     }
 }

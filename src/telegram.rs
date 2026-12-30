@@ -141,6 +141,17 @@ impl Tg {
         Ok(v["result"]["message_id"].as_i64().unwrap_or(0))
     }
 
+    /// Tải file người dùng gửi (tin nhắn thoại…), tối đa 20 MB theo giới hạn Bot API
+    pub async fn download(&self, file_id: &str) -> Result<Vec<u8>> {
+        let f = self.call("getFile", json!({"file_id": file_id})).await?;
+        let path = f["file_path"].as_str().unwrap_or_default();
+        if path.is_empty() {
+            bail!("Telegram không trả đường dẫn file");
+        }
+        let url = format!("{}/{path}", self.base.replacen("/bot", "/file/bot", 1));
+        Ok(self.http.get(url).send().await?.bytes().await?.to_vec())
+    }
+
     pub async fn typing(&self, action: &str) {
         let _ = self
             .call(
