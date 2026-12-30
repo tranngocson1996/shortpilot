@@ -55,20 +55,86 @@ fn post_state_path(dir: &Path) -> std::path::PathBuf {
     dir.join("publish.json")
 }
 
-/// Giờ đăng đến hạn (dùng chung logic với chế độ tự động)
-pub fn post_due(times: &[String], dir: &Path) -> Option<String> {
-    let st: autopilot::State = std::fs::read_to_string(post_state_path(dir))
+/// Độ lệch (phút) của 1 giờ đăng trong 1 ngày: cố định trong ngày (để biết trước), khác nhau mỗi ngày
+pub fn jitter_offset(date: &str, slot: &str, jitter: u32) -> i64 {
+    if jitter == 0 {
+        return 0;
+    }
+    // FNV-1a: không cần lưu trạng thái ngẫu nhiên
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in format!("{date} {slot}").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    let span = 2 * jitter as u64 + 1;
+    let off = (h % span) as i64 - jitter as i64;
+    // tránh rơi đúng phút tròn (:00, :30) cho tự nhiên
+    if off.rem_euclid(30) == 0 {
+        off + 7
+    } else {
+        off
+    }
+}
+
+/// Giờ đăng thực tế hôm nay của 1 mốc (phút trong ngày)
+fn effective(date: &str, slot: &str, jitter: u32) -> Option<i64> {
+    let t = chrono::NaiveTime::parse_from_str(slot.trim(), "%H:%M").ok()?;
+    use chrono::Timelike;
+    let base = (t.hour() * 60 + t.minute()) as i64;
+    Some((base + jitter_offset(date, slot.trim(), jitter)).clamp(0, 1439))
+}
+
+fn load_post_state(dir: &Path) -> autopilot::State {
+    std::fs::read_to_string(post_state_path(dir))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    autopilot::due(times, &st)
+        .unwrap_or_default()
+}
+
+/// Giờ đăng đến hạn (đã cộng độ lệch ngẫu nhiên của ngày), trả về khoá "YYYY-MM-DD HH:MM" của mốc gốc
+pub fn post_due(times: &[String], jitter: u32, dir: &Path) -> Option<String> {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let date = now.format("%Y-%m-%d").to_string();
+    let mins = (now.hour() * 60 + now.minute()) as i64;
+    let st = load_post_state(dir);
+    times.iter().find_map(|t| {
+        let eff = effective(&date, t, jitter)?;
+        let key = format!("{date} {}", t.trim());
+        (mins >= eff && mins - eff <= 180 && !st.done.contains(&key)).then_some(key)
+    })
+}
+
+/// Lượt đăng kế tiếp (giờ thật sau khi lệch), để hiển thị
+pub fn next_post(times: &[String], jitter: u32) -> String {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let fmt = |m: i64| format!("{:02}:{:02}", m / 60, m % 60);
+    let today = now.format("%Y-%m-%d").to_string();
+    let mins = (now.hour() * 60 + now.minute()) as i64;
+    let mut t: Vec<i64> = times
+        .iter()
+        .filter_map(|x| effective(&today, x, jitter))
+        .collect();
+    t.sort();
+    if let Some(m) = t.iter().find(|m| **m > mins) {
+        return format!("hôm nay {}", fmt(*m));
+    }
+    let tomorrow = (now + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let mut t2: Vec<i64> = times
+        .iter()
+        .filter_map(|x| effective(&tomorrow, x, jitter))
+        .collect();
+    t2.sort();
+    t2.first()
+        .map(|m| format!("ngày mai {}", fmt(*m)))
+        .unwrap_or_else(|| "chưa đặt giờ".into())
 }
 
 pub fn mark_post_done(dir: &Path, key: &str) {
-    let mut st: autopilot::State = std::fs::read_to_string(post_state_path(dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let mut st = load_post_state(dir);
     st.done.push(key.to_string());
     let keep = st.done.len().saturating_sub(60);
     st.done.drain(..keep);
@@ -118,6 +184,16 @@ impl Engine {
 
     /// Đăng dự án lên các nền tảng (bỏ qua nơi đã đăng thành công). Lỗi ở 1 nơi không chặn nơi khác.
     pub async fn publish(&self, id: &str, targets: &[String]) -> Result<Project> {
+        self.publish_with(id, targets, false).await
+    }
+
+    /// `stagger`: đăng các nền tảng theo thứ tự ngẫu nhiên, cách nhau 1–4 phút (đăng theo lịch / tự động)
+    pub async fn publish_with(
+        &self,
+        id: &str,
+        targets: &[String],
+        stagger: bool,
+    ) -> Result<Project> {
         let mut p = Project::load(&self.data_dir, id)?;
         let video = p
             .main_video()
@@ -128,12 +204,31 @@ impl Engine {
         }
         let mut ok = 0;
         let mut errs = vec![];
-        for t in targets {
+        let mut order: Vec<String> = targets.to_vec();
+        let stagger = stagger && self.cfg.publish.stagger;
+        if stagger {
+            use rand::seq::SliceRandom;
+            order.shuffle(&mut rand::thread_rng());
+        }
+        let mut posted_any = false;
+        for t in &order {
             if p.posted_to(t).is_some() {
                 tracing::info!("{}: đã đăng trước đó, bỏ qua", label(t));
                 ok += 1;
                 continue;
             }
+            if stagger && posted_any {
+                use rand::Rng;
+                let wait = rand::thread_rng().gen_range(50..=240u64);
+                tracing::info!(
+                    "Chờ {} phút {} giây rồi đăng tiếp lên {} (giờ đăng không đều cho tự nhiên)",
+                    wait / 60,
+                    wait % 60,
+                    label(t)
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            }
+            posted_any = true;
             tracing::info!("Đăng lên {}…", label(t));
             let now = chrono::Local::now().to_rfc3339();
             p.posts.retain(|x| !(x.platform == *t && x.error.is_some()));
@@ -327,7 +422,7 @@ impl Engine {
             return Ok(None);
         };
         let targets = self.ready_targets();
-        let r = self.publish(&p.id, &targets).await;
+        let r = self.publish_with(&p.id, &targets, true).await;
         if let Err(e) = &r {
             // lỗi hết các kênh: bỏ khỏi hàng chờ để không kẹt các video sau
             if let Ok(mut q) = Project::load(&self.data_dir, &p.id) {
@@ -382,6 +477,20 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::script::Script;
+
+    #[test]
+    fn jitter_is_stable_within_day_and_bounded() {
+        let a = jitter_offset("2026-12-30", "11:30", 25);
+        assert_eq!(a, jitter_offset("2026-12-30", "11:30", 25));
+        assert!((-25..=32).contains(&a));
+        assert_ne!(a.rem_euclid(30), 0);
+        // các ngày khác nhau ra giờ khác nhau (ít nhất 1 trong 5 ngày)
+        let days: std::collections::HashSet<i64> = (1..=5)
+            .map(|d| jitter_offset(&format!("2027-01-0{d}"), "11:30", 25))
+            .collect();
+        assert!(days.len() > 1);
+        assert_eq!(jitter_offset("2026-12-30", "11:30", 0), 0);
+    }
 
     #[test]
     fn meta_builds_hashtags() {

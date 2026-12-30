@@ -121,7 +121,10 @@ impl Engine {
         if self.cfg.publish.auto && !targets.is_empty() {
             if !self.cfg.publish.times.is_empty() {
                 if self.queue_post(id).is_ok() {
-                    let next = autopilot::next_run(&self.cfg.publish.times);
+                    let next = crate::publish::next_post(
+                        &self.cfg.publish.times,
+                        self.cfg.publish.jitter_minutes,
+                    );
                     tracing::info!("Tự động: đã xếp lịch đăng ({next})");
                     if let (Some(tg), Ok(p)) = (tg, Project::load(&self.data_dir, id)) {
                         let t = p.script.map(|s| s.title).unwrap_or_default();
@@ -131,7 +134,7 @@ impl Engine {
                     }
                 }
             } else {
-                let r = self.publish(id, &targets).await;
+                let r = self.publish_with(id, &targets, true).await;
                 if let Some(tg) = tg {
                     let _ = tg.send_text(&publish_report(&r)).await;
                 }
@@ -323,7 +326,10 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
                 let n = eng.queued().len();
                 tg.send_text(&format!(
                     "🗓 Đã xếp lịch (thứ {n} trong hàng chờ). Lượt đăng tới: {}",
-                    autopilot::next_run(&eng.cfg.publish.times)
+                    crate::publish::next_post(
+                        &eng.cfg.publish.times,
+                        eng.cfg.publish.jitter_minutes
+                    )
                 ))
                 .await?;
             }
@@ -534,7 +540,10 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
                 format!(
                     "🗓 Hàng chờ ({}), lượt đăng tới {}:\n{}",
                     q.len(),
-                    autopilot::next_run(&eng.cfg.publish.times),
+                    crate::publish::next_post(
+                        &eng.cfg.publish.times,
+                        eng.cfg.publish.jitter_minutes
+                    ),
                     q.iter()
                         .enumerate()
                         .map(|(i, p)| format!(

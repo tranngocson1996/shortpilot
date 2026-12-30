@@ -132,6 +132,10 @@ pub struct PublishCfg {
     pub times: Vec<String>,
     /// Kèm ảnh bìa tự tạo (Facebook, YouTube; TikTok: gắn vào khung cuối để chọn làm ảnh bìa)
     pub thumbnail: bool,
+    /// Lệch giờ đăng ngẫu nhiên ± số phút mỗi ngày (vd 11:30 → 11:13 hôm nay, 11:52 ngày mai) cho giống người đăng tay
+    pub jitter_minutes: u32,
+    /// Đăng theo lịch / tự động: các nền tảng cách nhau vài phút, thứ tự ngẫu nhiên
+    pub stagger: bool,
 }
 
 impl Default for PublishCfg {
@@ -141,6 +145,8 @@ impl Default for PublishCfg {
             auto: false,
             times: vec!["11:30".into(), "20:00".into()],
             thumbnail: true,
+            jitter_minutes: 25,
+            stagger: true,
         }
     }
 }

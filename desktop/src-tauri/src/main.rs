@@ -197,7 +197,8 @@ fn save_settings(st: State<St>, config: Value, disconnect: Option<String>) -> Re
             cfg.secrets.tiktok_refresh_token = disk.secrets.tiktok_refresh_token;
             cfg.tiktok.user_name = disk.tiktok.user_name;
         }
-        if disk.telegram.chat_id != 0 {
+        // giao diện còn 0 (chưa tải lại sau khi tự lấy chat ID) thì giữ giá trị trên đĩa; nhập tay thì theo giao diện
+        if cfg.telegram.chat_id == 0 && disk.telegram.chat_id != 0 {
             cfg.telegram.chat_id = disk.telegram.chat_id;
         }
     }
@@ -659,7 +660,7 @@ fn publish_status(st: State<St>) -> Result<Value, String> {
     Ok(json!({
         "connected": connected,
         "queue": eng.queued().iter().map(|p| json!({"id": p.id, "title": p.script.as_ref().map(|s| s.title.clone()).unwrap_or(p.topic.clone())})).collect::<Vec<_>>(),
-        "next": shortpilot::autopilot::next_run(&eng.cfg.publish.times),
+        "next": shortpilot::publish::next_post(&eng.cfg.publish.times, eng.cfg.publish.jitter_minutes),
         "telegram": eng.telegram().is_some(),
         "tiktok_redirect": shortpilot::tiktok::REDIRECT_URI,
     }))
@@ -674,9 +675,11 @@ fn spawn_scheduler(app: tauri::AppHandle) {
             let Ok(eng) = st.engine() else { continue };
             // giờ đăng: đăng video đầu hàng chờ
             if !st.is_busy() {
-                if let Some(key) =
-                    shortpilot::publish::post_due(&eng.cfg.publish.times, &st.data_dir)
-                {
+                if let Some(key) = shortpilot::publish::post_due(
+                    &eng.cfg.publish.times,
+                    eng.cfg.publish.jitter_minutes,
+                    &st.data_dir,
+                ) {
                     shortpilot::publish::mark_post_done(&st.data_dir, &key);
                     if !eng.queued().is_empty() {
                         st.logs.note(&format!("Đến giờ đăng ({key})"));

@@ -362,7 +362,11 @@ async fn main() -> Result<()> {
                             .map_err(|e| tracing::error!("Tự động lỗi: {e:#}"));
                     }
                 }
-                if let Some(key) = shortpilot::publish::post_due(&eng.cfg.publish.times, &dir) {
+                if let Some(key) = shortpilot::publish::post_due(
+                    &eng.cfg.publish.times,
+                    eng.cfg.publish.jitter_minutes,
+                    &dir,
+                ) {
                     shortpilot::publish::mark_post_done(&dir, &key);
                     let d = dir.clone();
                     let r = runner

@@ -99,6 +99,10 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; font-weight:
 .tag.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
 .tag.err { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .tag.info { color: var(--brand-text); background: var(--brand-soft); }
+.tag.yt { color: #fff; background: #e00030; text-decoration: none; }
+.tag.fb { color: #fff; background: #1877f2; text-decoration: none; }
+.tag.tt { color: #fff; background: #111; box-shadow: inset 2px 0 #25f4ee, inset -2px 0 #fe2c55; text-decoration: none; }
+a.tag:hover { filter: brightness(1.15); }
 .tag.neutral { color: var(--muted); background: color-mix(in srgb, var(--muted) 16%, transparent); }
 
 /* Studio */

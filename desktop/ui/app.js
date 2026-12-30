@@ -51,6 +51,20 @@ const STATUS = {
   done: ["Đã dựng", "ok"],
   error: ["Lỗi", "err"],
 };
+// thẻ nền tảng đã đăng (bấm để mở bài), + thẻ đang chờ đăng
+const PLAT_TAG = { youtube: ["yt", "▶ YouTube"], facebook: ["fb", "f Page"], tiktok: ["tt", "♪ TikTok"] };
+function postTags(p) {
+  const seen = new Set();
+  const tags = (p.posts || [])
+    .filter((x) => !x.error && PLAT_TAG[x.platform] && !seen.has(x.platform) && seen.add(x.platform))
+    .map((x) => {
+      const [cls, label] = PLAT_TAG[x.platform];
+      const tip = `Đã đăng ${(x.at || "").slice(0, 16).replace("T", " ")}${x.url ? "" : " · nằm trong hộp nháp TikTok"}`;
+      return x.url ? `<a href="#" class="tag ${cls}" data-ext="${esc(x.url)}" title="${esc(tip)}">${label}</a>` : `<span class="tag ${cls}" title="${esc(tip)}">${label}${x.platform === "tiktok" ? " · nháp" : ""}</span>`;
+    });
+  if (p.queued && !p.rejected) tags.push(`<span class="tag info" title="Đã xếp lịch, chờ đến giờ đăng">🗓 Chờ đăng</span>`);
+  return tags.length ? `<div class="row wrap" style="gap:4px">${tags.join("")}</div>` : "";
+}
 const tag = (s) => {
   const [l, c] = STATUS[s] || STATUS.draft;
   return `<span class="tag ${c}"><span class="pip" aria-hidden="true"></span>${l}</span>`;
@@ -238,7 +252,7 @@ function renderEditor() {
   $("#editor").style.display = "";
   $("#editor").innerHTML = `
     <div class="card">
-      <div class="row between"><h3 style="margin:0">Kịch bản</h3><div class="row">${tag(p.status)}<span class="muted small">${esc(tpl?.name || p.template)} · ${p.language === "en" ? "English" : "Tiếng Việt"} · ${p.provider ? "AI: " + esc(p.provider) : ""}</span></div></div>
+      <div class="row between"><h3 style="margin:0">Kịch bản</h3><div class="row">${postTags(p)}${tag(p.status)}<span class="muted small">${esc(tpl?.name || p.template)} · ${p.language === "en" ? "English" : "Tiếng Việt"} · ${p.provider ? "AI: " + esc(p.provider) : ""}</span></div></div>
       <div class="muted small" style="margin:6px 0 10px">Chủ đề: ${esc(p.topic)}</div>
       <label class="small muted" style="font-weight:600">Tiêu đề video</label>
       <input type="text" id="ed-title" value="${esc(s.title)}">
@@ -604,11 +618,12 @@ async function loadProjects() {
       const date = (p.created || "").slice(0, 16).replace("T", " ");
       return `<div class="proj" data-id="${p.id}">
         <div class="thumb">${p.status === "done" ? `<img src="${fileSrc(cover)}" alt="" onerror="this.remove()">` : "Chưa dựng"}</div>
-        <div class="meta"><div class="ttl">${esc(title)}</div>${p.auto ? `<span class="tag ${p.reviewed ? "neutral" : "warn"}">🤖 Tự động${p.reviewed ? "" : " · mới"}</span>` : ""}<div class="row between">${tag(p.status)}<button class="btn icon danger" data-del="${p.id}" aria-label="Xoá">✕</button></div><div class="muted small">${esc(date)}${p.duration ? " · " + p.duration.toFixed(0) + "s" : ""}</div></div>
+        <div class="meta"><div class="ttl">${esc(title)}</div>${p.auto ? `<span class="tag ${p.reviewed ? "neutral" : "warn"}">🤖 Tự động${p.reviewed ? "" : " · mới"}</span>` : ""}${postTags(p)}<div class="row between">${tag(p.status)}<button class="btn icon danger" data-del="${p.id}" aria-label="Xoá">✕</button></div><div class="muted small">${esc(date)}${p.duration ? " · " + p.duration.toFixed(0) + "s" : ""}</div></div>
       </div>`;
     })
     .join("");
   $("#proj-list").onclick = async (e) => {
+    if (e.target.closest("[data-ext]")) return; // thẻ nền tảng: mở bài đã đăng
     const del = e.target.closest("[data-del]");
     if (del) {
       e.stopPropagation();
@@ -844,13 +859,16 @@ function channelsHtml() {
 
     <h2>Telegram</h2><div class="card">
       ${field("Bot token", "secrets.telegram_bot_token", "password", { placeholder: "123456789:ABC…", help: "Nhắn @BotFather → /newbot. Tạo bot RIÊNG cho ShortPilot, đừng dùng chung bot của PagePilot (2 app cùng đọc 1 bot sẽ giành tin nhắn của nhau)." })}
-      <div class="field"><label>Chat ID</label><div class="row"><b>${c.telegram.chat_id || "—"}</b><button class="btn" id="tg-get" ${c.secrets.telegram_bot_token ? "" : "disabled"}>Tự lấy chat ID</button></div><div class="help">Bấm rồi mở Telegram nhắn /start cho bot.</div></div>
+      <div class="field"><label>Chat ID</label><div class="row"><input type="text" id="tg-chat" inputmode="numeric" value="${c.telegram.chat_id || ""}" placeholder="vd 123456789 (nhóm: -100…)" style="max-width:240px"><button class="btn" id="tg-get" ${c.secrets.telegram_bot_token ? "" : "disabled"}>Tự lấy chat ID</button></div><div class="help">Nhập tay (xem ID qua @userinfobot) hoặc bấm “Tự lấy chat ID” rồi nhắn /start cho bot.</div></div>
       <div class="field"><label>Bot làm được gì</label><div class="small muted" style="line-height:1.6">Gửi video chờ duyệt kèm nút 🚀 Đăng ngay · 🗓 Xếp lịch · 🔁 Làm lại · ❌ Bỏ. Reply vào video để yêu cầu sửa. Nhắn chủ đề hoặc link GitHub để làm video mới. Lệnh: /ideas /auto /queue /status /auto_on /auto_off.</div></div>
     </div>
 
     <h2>Đăng bài</h2><div class="card">
       <div class="field"><label>Kênh đăng mặc định</label><div class="row wrap">${Object.entries(PLAT).map(([k, l]) => `<label class="inline"><input type="checkbox" data-tgt="${k}" ${(c.publish.targets || []).includes(k) ? "checked" : ""}>${l}</label>`).join("")}</div></div>
       <div class="field"><label>Giờ đăng</label><div><input type="text" id="pub-times" value="${esc((c.publish.times || []).join(", "))}" placeholder="11:30, 20:00"></div><div class="help">Video bấm "Xếp lịch" (trong app hoặc Telegram) sẽ lần lượt được đăng vào các giờ này. Trống = chỉ đăng khi bấm "Đăng ngay".</div></div>
+      ${field("Lệch giờ ngẫu nhiên", "publish.jitter_minutes", "select", { options: [[0, "Không lệch (đúng giờ)"], [10, "± 10 phút"], [25, "± 25 phút"], [45, "± 45 phút"], [75, "± 75 phút"]], help: "Mỗi ngày mỗi giờ đăng lệch đi một ít và không rơi vào phút tròn (vd 11:30 → hôm nay 11:13, mai 11:52), cho giống người đăng tay." })}
+      ${field("Đăng cách quãng giữa các kênh", "publish.stagger", "checkbox", { help: "Đăng theo lịch / tự động: YouTube, Page, TikTok lần lượt theo thứ tự ngẫu nhiên, cách nhau 1–4 phút. Bấm “Đăng ngay” thì vẫn đăng liền." })}
+      <div class="field"><label>Lượt đăng tới</label><div class="small">${esc(PUB.next || "—")}</div></div>
       ${field("Tự đăng video tự động", "publish.auto", "checkbox", { help: "Bật: video do chế độ tự động làm xong sẽ tự xếp lịch đăng (hoặc đăng luôn nếu không đặt giờ), không chờ duyệt. Tắt: gửi qua Telegram để bạn duyệt." })}
     </div>`;
 }
@@ -888,6 +906,13 @@ function bindChannels() {
     CH_INFO.tiktok = await call("tt_connect", {}, (r) => `Đã kết nối TikTok ${r.name || ""}`);
     await reloadCfg();
     renderSettings();
+  };
+  $("#tg-chat").oninput = (e) => {
+    e.stopPropagation();
+    const v = e.target.value.trim();
+    if (v && !/^-?\d+$/.test(v)) return;
+    CFG.telegram.chat_id = v ? Number(v) : 0;
+    saveCfg();
   };
   $("#tg-get").onclick = async () => {
     await saveNowCfg();
@@ -969,7 +994,7 @@ function bindSettings() {
       let v = el.type === "checkbox" ? el.checked : el.value;
       if (el.dataset.p === "voice.rate") v = rateStr(+v);
       else if (el.type === "number" || el.type === "range") v = +v;
-      else if (el.dataset.p === "video.target_seconds") v = +v;
+      else if (el.dataset.p === "video.target_seconds" || el.dataset.p === "publish.jitter_minutes") v = +v;
       setPath(CFG, el.dataset.p, v);
       const show = $(`[data-show="${el.dataset.p}"]`);
       if (show) show.textContent = /volume$/.test(el.dataset.p) ? Math.round(v * 100) + "%" : v;
