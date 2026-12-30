@@ -144,7 +144,7 @@ impl Engine {
         tracing::info!("Đang viết lại kịch bản: {}", p.topic);
         let topic_ai = std::fs::read_to_string(p.dir(&self.data_dir).join("topic_ai.txt"))
             .unwrap_or_else(|_| p.topic.clone());
-        let (sc, provider) = script::write(
+        let (mut sc, provider) = script::write(
             &self.llm,
             &self.cfg,
             &p.template,
@@ -154,6 +154,11 @@ impl Engine {
             &p.language,
         )
         .await?;
+        // review repo: đoạn khoanh và lệnh cài phải có thật trong README (như khi tạo mới)
+        if let Ok(raw) = std::fs::read_to_string(p.dir(&self.data_dir).join("readme.src.md")) {
+            crate::repo::fill_focus(&mut sc, &raw);
+            crate::repo::fix_commands(&mut sc, &raw);
+        }
         p.script = Some(sc);
         p.provider = provider;
         p.status = "ready".into();
