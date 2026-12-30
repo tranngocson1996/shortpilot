@@ -104,7 +104,10 @@ impl Engine {
             row1,
             [{"text": "🔁 Làm lại", "callback_data": format!("re:{}", p.id)}, {"text": "❌ Bỏ", "callback_data": format!("no:{}", p.id)}]
         ]);
-        let mid = tg.send_video(&file, &caption, Some(buttons)).await?;
+        let thumb = self.thumbnail(&p).await;
+        let mid = tg
+            .send_video(&file, &caption, Some(buttons), thumb.as_deref())
+            .await?;
         p.tg_msg = Some(mid);
         p.save(&self.data_dir)?;
         Ok(())

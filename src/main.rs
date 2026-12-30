@@ -84,6 +84,13 @@ enum Cmd {
         #[arg(long, value_delimiter = ',')]
         to: Vec<String>,
     },
+    /// Tạo (lại) ảnh bìa thumb.jpg cho dự án
+    Thumb {
+        id: String,
+        /// Chữ trên ảnh bìa, "dòng trắng|dòng màu" (mặc định lấy chữ cảnh mở đầu)
+        #[arg(long)]
+        text: Option<String>,
+    },
     /// Gửi video của dự án qua Telegram để duyệt
     SendTelegram { id: String },
     /// Chạy liên tục: bot Telegram + giờ tự động + giờ đăng (giống PagePilot)
@@ -275,6 +282,14 @@ async fn main() -> Result<()> {
                     Some(e) => println!("❌ {}: {e}", x.platform),
                 }
             }
+        }
+        Cmd::Thumb { id, text } => {
+            if let Some(t) = text {
+                let mut p = Project::load(&dir, &id)?;
+                p.thumb_text = Some(t);
+                p.save(&dir)?;
+            }
+            println!("{}", eng.make_thumbnail(&id).await?.display());
         }
         Cmd::SendTelegram { id } => eng.send_for_review(&id).await?,
         Cmd::Bot => {

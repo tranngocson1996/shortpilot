@@ -69,6 +69,9 @@ pub struct Project {
     /// Đã bỏ (không đăng)
     #[serde(default)]
     pub rejected: bool,
+    /// Chữ trên ảnh bìa do người dùng sửa ("dòng trắng|dòng màu"); trống = tự lấy
+    #[serde(default)]
+    pub thumb_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -80,6 +83,9 @@ pub struct Post {
     pub at: String,
     #[serde(default)]
     pub error: Option<String>,
+    /// Lưu ý (vd không đặt được ảnh bìa) — bài vẫn đăng thành công
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 impl Project {

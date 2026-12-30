@@ -471,7 +471,13 @@ function publishCard(p) {
   }).join("");
   const errs = (p.posts || []).filter((x) => x.error).map((x) => `<div class="small" style="color:var(--danger);margin-top:4px">${esc(PLAT[x.platform])}: ${esc(x.error)}</div>`).join("");
   const hasTimes = (CFG.publish?.times || []).length > 0;
-  return `<div class="card" id="pub-card"><h3>Đăng lên</h3>${rows}${errs}
+  const notes = (p.posts || []).filter((x) => !x.error && x.note).map((x) => `<div class="small" style="color:var(--warning);margin-top:4px">${esc(PLAT[x.platform])}: ${esc(x.note)}</div>`).join("");
+  const thumb = cur.thumb ? `<img src="${fileSrc(cur.thumb)}?v=${Date.now()}" alt="Ảnh bìa" style="width:96px;border-radius:8px;flex:none;cursor:zoom-in" id="pb-thumb">` : `<div class="muted small" style="width:96px;flex:none">Chưa có ảnh bìa</div>`;
+  return `<div class="card" id="pub-card"><h3>Đăng lên</h3>${rows}${errs}${notes}
+    <div class="row" style="gap:10px;align-items:flex-start;margin-top:10px">${thumb}
+      <div style="flex:1;min-width:0"><label class="inline small"><input type="checkbox" id="pb-usethumb" ${CFG.publish?.thumbnail !== false ? "checked" : ""}>Kèm ảnh bìa</label>
+        <input type="text" id="pb-ttext" value="${esc(p.thumb_text || cur.headline || "")}" placeholder="Dòng trắng|dòng vàng" style="width:100%;margin-top:6px" title="Chữ trên ảnh bìa. Dấu | tách phần chữ trắng và phần nền vàng">
+        <button class="btn" id="pb-remake" style="margin-top:6px">Tạo lại ảnh bìa</button></div></div>
     <div class="row wrap" style="margin-top:10px">
       <button class="btn primary" id="pb-go" ${PUB.connected.length ? "" : "disabled"}>Đăng ngay</button>
       ${hasTimes ? `<button class="btn" id="pb-queue">${p.queued ? "Bỏ xếp lịch" : "Xếp lịch"}</button>` : ""}
@@ -496,6 +502,16 @@ function bindPublish(p) {
     cur.project = await call("queue_post", { id: p.id, on: !p.queued }, p.queued ? "Đã bỏ khỏi lịch" : "Đã xếp lịch đăng");
     await loadPub();
     renderSide();
+  });
+  $("#pb-remake") && ($("#pb-remake").onclick = async () => {
+    cur.thumb = await call("make_thumb", { id: p.id, text: $("#pb-ttext").value }, "Đã tạo ảnh bìa");
+    cur.project.thumb_text = $("#pb-ttext").value;
+    renderSide();
+  });
+  $("#pb-thumb") && ($("#pb-thumb").onclick = () => ($("#phone").innerHTML = `<img src="${fileSrc(cur.thumb)}?v=${Date.now()}" alt="Ảnh bìa">`));
+  $("#pb-usethumb") && ($("#pb-usethumb").onchange = (e) => {
+    CFG.publish.thumbnail = e.target.checked;
+    saveCfg();
   });
   $("#pb-tg") && ($("#pb-tg").onclick = async () => {
     await call("send_telegram", { id: p.id }, "Đã gửi qua Telegram");

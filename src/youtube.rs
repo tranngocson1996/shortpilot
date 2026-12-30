@@ -210,3 +210,54 @@ pub async fn upload(
         .map(String::from)
         .context("YouTube không trả id video")
 }
+
+/// Đặt ảnh bìa (chờ YouTube xử lý xong video, tối đa ~5 phút). Tài khoản phải xác minh số điện thoại.
+pub async fn set_thumbnail(
+    http: &reqwest::Client,
+    token: &str,
+    video_id: &str,
+    image: &Path,
+) -> Result<()> {
+    for _ in 0..30 {
+        let v: Value = http
+            .get("https://www.googleapis.com/youtube/v3/videos")
+            .query(&[("part", "processingDetails,status"), ("id", video_id)])
+            .bearer_auth(token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        let st = v["items"][0]["processingDetails"]["processingStatus"]
+            .as_str()
+            .unwrap_or("");
+        let up = v["items"][0]["status"]["uploadStatus"]
+            .as_str()
+            .unwrap_or("");
+        if st == "succeeded" || up == "processed" {
+            break;
+        }
+        if st == "failed" || up == "failed" || up == "rejected" {
+            bail!("YouTube xử lý video lỗi");
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+    let bytes = tokio::fs::read(image).await?;
+    let v: Value = http
+        .post("https://www.googleapis.com/upload/youtube/v3/thumbnails/set")
+        .query(&[("videoId", video_id)])
+        .bearer_auth(token)
+        .header("Content-Type", "image/jpeg")
+        .body(bytes)
+        .send()
+        .await?
+        .json()
+        .await?;
+    if let Some(e) = gerr(&v) {
+        if e.to_lowercase().contains("permission") || e.contains("forbidden") || e.contains("verif")
+        {
+            bail!("kênh chưa được đặt ảnh bìa riêng ({e}). Xác minh số điện thoại tại youtube.com/verify rồi đăng lại");
+        }
+        bail!("{e}");
+    }
+    Ok(())
+}

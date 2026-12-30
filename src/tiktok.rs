@@ -160,6 +160,7 @@ pub async fn upload(
     mode: &str,
     title: &str,
     privacy: &str,
+    cover_ms: Option<u64>,
 ) -> Result<String> {
     let bytes = tokio::fs::read(video)
         .await
@@ -207,6 +208,7 @@ pub async fn upload(
                     "disable_duet": false, "disable_comment": false, "disable_stitch": false,
                     "brand_content_toggle": false, "brand_organic_toggle": false,
                     "is_aigc": true,
+                    "video_cover_timestamp_ms": cover_ms.unwrap_or(0),
                 },
                 "source_info": source,
             }),

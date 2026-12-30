@@ -76,6 +76,11 @@ Bot gửi mỗi video tự động làm xong kèm nút 🚀 Đăng ngay · 🗓 
 sửa (AI viết lại + dựng lại); nhắn chủ đề hoặc link GitHub để làm video mới; lệnh `/ideas` `/auto` `/queue` `/status`
 `/auto_on` `/auto_off`.
 
+**Ảnh bìa**: dựng xong video app tự tạo `thumb.jpg` (khung hình trong video làm nền, chữ to 2 màu, nhãn sao GitHub /
+thể loại, @handle). Khi đăng: Facebook Reels và YouTube Shorts đặt ảnh bìa qua API (YouTube cần kênh đã xác minh số
+điện thoại); TikTok không nhận ảnh bìa riêng nên app gắn ảnh bìa vào 3 khung cuối video (đăng thẳng thì tự chọn
+khung đó, đăng từ hộp nháp thì bạn chọn khung cuối làm ảnh bìa). Sửa chữ và tạo lại trong khung **Đăng lên**.
+
 **Đăng bài**: chọn kênh mặc định, giờ đăng (video “Xếp lịch” được đăng lần lượt vào các giờ này), và “Tự đăng video
 tự động” (bỏ qua bước duyệt). Mỗi dự án có khung **Đăng lên** để đăng ngay / xếp lịch / gửi Telegram, kèm link bài đã đăng.
 
@@ -112,6 +117,7 @@ shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
 shortpilot connect-youtube                   # kết nối kênh YouTube (mở trình duyệt)
 shortpilot connect-tiktok                    # kết nối TikTok
 shortpilot publish <id> --to facebook,youtube   # đăng video (mặc định theo Cài đặt)
+shortpilot thumb <id> --text "Dòng trắng|dòng vàng"   # tạo lại ảnh bìa
 shortpilot send-telegram <id>                # gửi video qua Telegram để duyệt
 shortpilot bot                               # chạy liên tục: bot Telegram + giờ tự động + giờ đăng
 ```

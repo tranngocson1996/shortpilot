@@ -97,6 +97,7 @@ impl Tg {
         path: &Path,
         caption: &str,
         buttons: Option<Value>,
+        cover: Option<&Path>,
     ) -> Result<i64> {
         let bytes = tokio::fs::read(path).await?;
         let mut form = Form::new()
@@ -113,6 +114,15 @@ impl Tg {
             );
         if let Some(b) = buttons {
             form = form.text("reply_markup", json!({"inline_keyboard": b}).to_string());
+        }
+        // ảnh bìa hiển thị trong khung chat
+        if let Some(c) = cover.and_then(|c| std::fs::read(c).ok()) {
+            form = form.text("cover", "attach://coverimg").part(
+                "coverimg",
+                Part::bytes(c)
+                    .file_name("cover.jpg")
+                    .mime_str("image/jpeg")?,
+            );
         }
         let v: Value = self
             .http

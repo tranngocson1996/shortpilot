@@ -176,6 +176,50 @@ impl<'a> Fb<'a> {
     }
 }
 
+impl Fb<'_> {
+    /// Đặt ảnh bìa cho video/Reel đã đăng (thử lại vài lần trong lúc Facebook còn xử lý video)
+    pub async fn set_thumbnail(&self, video_id: &str, image: &Path) -> Result<()> {
+        let bytes = tokio::fs::read(image).await?;
+        let mut last = String::new();
+        for i in 0..6 {
+            if i > 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            }
+            let form = reqwest::multipart::Form::new()
+                .text("access_token", self.token.clone())
+                .text("is_preferred", "true")
+                .part(
+                    "source",
+                    reqwest::multipart::Part::bytes(bytes.clone())
+                        .file_name("thumb.jpg")
+                        .mime_str("image/jpeg")?,
+                );
+            let v: Value = self
+                .http
+                .post(format!("{}/{video_id}/thumbnails", self.base()))
+                .multipart(form)
+                .send()
+                .await?
+                .json()
+                .await?;
+            match check(&v) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last = format!("{e:#}");
+                    // thiếu quyền thì thử lại cũng vô ích
+                    if last.contains("(#200)")
+                        || last.contains("permission")
+                        || last.contains("code 10)")
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        bail!("{last}")
+    }
+}
+
 /// User token ngắn hạn (Graph API Explorer) → danh sách page {id, name, token}; token page không hết hạn
 pub async fn list_pages(
     http: &reqwest::Client,

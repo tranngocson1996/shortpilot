@@ -191,6 +191,11 @@ impl Engine {
                 p.duration = total;
                 p.status = "done".into();
                 p.save(&self.data_dir)?;
+                // ảnh bìa để đăng (lỗi thì bỏ qua, lúc đăng sẽ tạo lại)
+                let _ = std::fs::remove_file(p.dir(&self.data_dir).join("thumb.jpg"));
+                if let Err(e) = self.make_thumbnail(&p.id).await {
+                    tracing::warn!("Không tạo được ảnh bìa: {e:#}");
+                }
                 Ok(p)
             }
             Err(e) => {

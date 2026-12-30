@@ -27,6 +27,7 @@ pub mod stick;
 pub mod stock;
 pub mod systts;
 pub mod telegram;
+pub mod thumb;
 pub mod tiktok;
 pub mod toon;
 pub mod tts;

@@ -244,7 +244,10 @@ fn get_project(st: State<St>, id: String) -> Result<Value, String> {
     let p = Project::load(&st.data_dir, &id).map_err(err)?;
     let dir = p.dir(&st.data_dir);
     let cover = dir.join("cover.jpg");
-    Ok(json!({"project": p, "dir": dir, "cover": cover.exists().then_some(cover)}))
+    let thumb = dir.join("thumb.jpg");
+    Ok(
+        json!({"project": p, "dir": dir, "cover": cover.exists().then_some(cover), "thumb": thumb.exists().then_some(thumb), "headline": shortpilot::thumb::headline(&p)}),
+    )
 }
 
 #[tauri::command]
@@ -629,6 +632,17 @@ fn queue_post(st: State<St>, id: String, on: bool) -> Result<Project, String> {
     }
 }
 
+/// Tạo lại ảnh bìa (text trống = tự lấy chữ cảnh mở đầu)
+#[tauri::command]
+async fn make_thumb(st: State<'_, St>, id: String, text: String) -> Result<String, String> {
+    let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
+    p.thumb_text = Some(text.trim().to_string()).filter(|t| !t.is_empty());
+    p.save(&st.data_dir).map_err(err)?;
+    let eng = st.engine()?;
+    let f = eng.make_thumbnail(&id).await.map_err(err)?;
+    Ok(f.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn publish_status(st: State<St>) -> Result<Value, String> {
     let eng = st.engine()?;
@@ -916,6 +930,7 @@ fn main() {
             publish,
             send_telegram,
             queue_post,
+            make_thumb,
             publish_status
         ])
         .setup(|app| {

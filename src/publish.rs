@@ -138,14 +138,18 @@ impl Engine {
             let now = chrono::Local::now().to_rfc3339();
             p.posts.retain(|x| !(x.platform == *t && x.error.is_some()));
             match self.publish_one(&p, &video, t).await {
-                Ok((pid, url)) => {
+                Ok((pid, url, note)) => {
                     tracing::info!("{}: xong {url}", label(t));
+                    if let Some(n) = &note {
+                        tracing::warn!("{}: {n}", label(t));
+                    }
                     p.posts.push(Post {
                         platform: t.clone(),
                         id: pid,
                         url,
                         at: now,
                         error: None,
+                        note,
                     });
                     ok += 1;
                 }
@@ -176,11 +180,16 @@ impl Engine {
         p: &Project,
         video: &Path,
         platform: &str,
-    ) -> Result<(String, String)> {
+    ) -> Result<(String, String, Option<String>)> {
         if !self.connected(platform) {
             bail!("chưa kết nối");
         }
         let (title, desc, tags) = meta(p);
+        let thumb = if self.cfg.publish.thumbnail {
+            self.thumbnail(p).await
+        } else {
+            None
+        };
         let c = &self.cfg;
         let s = &c.secrets;
         match platform {
@@ -199,7 +208,17 @@ impl Engine {
                 );
                 let text = format!("{title}\n\n{desc}");
                 let vid = fb.post_reel(video, &text).await?;
-                Ok((vid.clone(), format!("https://www.facebook.com/reel/{vid}")))
+                let mut note = None;
+                if let Some(t) = &thumb {
+                    if let Err(e) = fb.set_thumbnail(&vid, t).await {
+                        note = Some(format!("không đặt được ảnh bìa: {e:#}"));
+                    }
+                }
+                Ok((
+                    vid.clone(),
+                    format!("https://www.facebook.com/reel/{vid}"),
+                    note,
+                ))
             }
             "youtube" => {
                 if p.duration > 180.0 {
@@ -221,7 +240,14 @@ impl Engine {
                     language: if p.language == "en" { "en" } else { "vi" },
                 };
                 let id = youtube::upload(&self.http, &tok, video, &u).await?;
-                Ok((id.clone(), format!("https://youtube.com/shorts/{id}")))
+                let mut note = None;
+                if let Some(t) = &thumb {
+                    tracing::info!("YouTube: chờ xử lý video để đặt ảnh bìa…");
+                    if let Err(e) = youtube::set_thumbnail(&self.http, &tok, &id, t).await {
+                        note = Some(format!("không đặt được ảnh bìa: {e:#}"));
+                    }
+                }
+                Ok((id.clone(), format!("https://youtube.com/shorts/{id}"), note))
             }
             "tiktok" => {
                 let tk = tiktok::refresh(
@@ -236,21 +262,39 @@ impl Engine {
                     self.update_config(|cfg| cfg.secrets.tiktok_refresh_token = r)?;
                 }
                 let text = format!("{title}\n\n{desc}");
+                // gắn ảnh bìa vào khung cuối: đăng thẳng thì TikTok lấy làm ảnh bìa, đăng từ hộp nháp thì bạn chọn khung cuối
+                let (file, cover, note) = match &thumb {
+                    Some(t) => match self.tiktok_video(p, video, t).await {
+                        Ok((f, ms)) => (f, Some(ms), None),
+                        Err(e) => (
+                            video.to_path_buf(),
+                            None,
+                            Some(format!("không gắn được ảnh bìa: {e:#}")),
+                        ),
+                    },
+                    None => (video.to_path_buf(), None, None),
+                };
                 let id = tiktok::upload(
                     &self.http,
                     &tk.access,
-                    video,
+                    &file,
                     &c.tiktok.mode,
                     &text,
                     &c.tiktok.privacy,
+                    cover,
                 )
                 .await?;
+                let note = note.or_else(|| {
+                    (cover.is_some() && c.tiktok.mode != "direct").then(|| {
+                        "ảnh bìa nằm ở khung cuối video: khi đăng từ hộp nháp, bấm Chọn ảnh bìa rồi kéo về cuối".to_string()
+                    })
+                });
                 let url = if c.tiktok.mode == "direct" {
                     "https://www.tiktok.com/profile".to_string()
                 } else {
                     String::new() // nằm trong hộp nháp của app TikTok
                 };
-                Ok((id, url))
+                Ok((id, url, note))
             }
             _ => bail!("nền tảng không hỗ trợ"),
         }

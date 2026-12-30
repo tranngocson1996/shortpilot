@@ -130,6 +130,8 @@ pub struct PublishCfg {
     pub auto: bool,
     /// Giờ đăng các video đã duyệt "Xếp lịch", ví dụ ["11:30", "20:00"]; trống = chỉ đăng khi bấm
     pub times: Vec<String>,
+    /// Kèm ảnh bìa tự tạo (Facebook, YouTube; TikTok: gắn vào khung cuối để chọn làm ảnh bìa)
+    pub thumbnail: bool,
 }
 
 impl Default for PublishCfg {
@@ -138,6 +140,7 @@ impl Default for PublishCfg {
             targets: vec!["facebook".into(), "youtube".into(), "tiktok".into()],
             auto: false,
             times: vec!["11:30".into(), "20:00".into()],
+            thumbnail: true,
         }
     }
 }
