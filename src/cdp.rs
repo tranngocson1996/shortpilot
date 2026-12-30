@@ -29,6 +29,12 @@ impl Browser {
             "--no-default-browser-check",
             "--disable-extensions",
             "--hide-scrollbars",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
+            "--ignore-gpu-blocklist",
+            "--enable-unsafe-swiftshader",
+            "--window-size=1080,1920",
             "--mute-audio",
             "--remote-debugging-port=0",
         ])

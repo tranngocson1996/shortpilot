@@ -2,7 +2,7 @@
 //! App mở 1 server nội bộ: trang toon.html đọc kịch bản (spec.json), vẽ từng khung hình,
 //! gửi ảnh JPEG về server; xong thì ffmpeg ghép thành đoạn video cho từng cảnh.
 use crate::ffmpeg::Ff;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -202,39 +202,25 @@ pub async fn render_frames(browser: &Path, spec: &Value, work: &Path) -> Result<
             });
         }
     });
-    let profile = work.join("browser-profile");
-    let _ = std::fs::create_dir_all(&profile);
-    let mut cmd = tokio::process::Command::new(browser);
-    cmd.args([
-        "--headless=new",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        "--disable-background-timer-throttling",
-        "--disable-renderer-backgrounding",
-        "--mute-audio",
-        "--hide-scrollbars",
-        "--ignore-gpu-blocklist",
-        "--enable-unsafe-swiftshader",
-        "--window-size=1080,1920",
-    ])
-    .arg(format!("--user-data-dir={}", profile.display()))
-    .arg(format!(
-        "http://127.0.0.1:{port}/{}",
-        spec["page"].as_str().unwrap_or("toon.html")
-    ))
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null())
-    .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("không mở được trình duyệt {}", browser.display()))?;
+    // Điều khiển trình duyệt qua DevTools (không canh tiến trình): trên Windows, msedge.exe vừa mở thường
+    // chuyển việc cho tiến trình Edge khác rồi tự thoát với mã 0 — canh tiến trình sẽ tưởng Edge đã tắt.
+    let mut b = crate::cdp::Browser::launch(browser, work).await?;
     tracing::info!(
-        "Dựng hoạt hình 3D ({total} khung hình) bằng {}",
+        "Dựng hình bằng trình duyệt ({total} khung hình) — {}",
         browser.file_name().unwrap_or_default().to_string_lossy()
     );
+    let page = spec["page"].as_str().unwrap_or("toon.html");
+    if let Err(e) = b
+        .call(
+            "Page.navigate",
+            serde_json::json!({"url": format!("http://127.0.0.1:{port}/{page}")}),
+        )
+        .await
+    {
+        b.close().await;
+        server.abort();
+        return Err(e.context("không mở được trang dựng hình"));
+    }
     // chờ xong; không có khung hình mới trong 90 giây thì coi như treo
     let mut last = 0;
     let mut idle = 0;
@@ -245,7 +231,7 @@ pub async fn render_frames(browser: &Path, spec: &Value, work: &Path) -> Result<
             (s.done, s.error.clone(), s.frames)
         };
         if let Some(e) = err {
-            break Err(anyhow!("trang 3D lỗi: {e}"));
+            break Err(anyhow!("trang dựng hình lỗi: {e}"));
         }
         if done {
             break Ok(());
@@ -261,15 +247,9 @@ pub async fn render_frames(browser: &Path, spec: &Value, work: &Path) -> Result<
             idle = 0;
             last = frames;
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            if !st.lock().unwrap().done {
-                break Err(anyhow!("trình duyệt thoát giữa chừng ({status})"));
-            }
-        }
     };
-    let _ = child.kill().await;
+    b.close().await;
     server.abort();
-    let _ = std::fs::remove_dir_all(&profile);
     res
 }
 

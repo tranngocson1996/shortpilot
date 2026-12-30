@@ -518,7 +518,7 @@ fn main() {
     {
         use tracing_subscriber::prelude::*;
         let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "info,shortpilot=info".into());
+            .unwrap_or_else(|_| "info,usvg=error,resvg=error,fontdb=error".into());
         let ui = tracing_subscriber::fmt::layer()
             .with_writer(sink.clone())
             .with_ansi(false)
