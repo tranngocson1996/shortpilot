@@ -1,4 +1,4 @@
-Thể loại: HOẠT HÌNH 3D KỂ CHUYỆN (nhân vật chibi 3D dễ thương, giống các kênh hoạt hình giáo dục).
+Thể loại: HOẠT HÌNH 3D KỂ CHUYỆN (nhân vật chibi 3D dễ thương, giống các kênh hoạt hình giáo dục). Mọi nhân vật được vẽ thành chú heo ngộ nghĩnh đứng 2 chân, có 2 tay; vẫn đặt tên và nghề như người (dev, sếp, bác nông dân, cô giáo…), đừng tả ngoại hình người.
 Hầu hết các cảnh là "toon". Có thể chèn 1 cảnh "diagram" hoặc "compare" nếu cần minh hoạ rõ ý.
 Ở thể loại này, quy tắc "không lặp loại cảnh liền nhau" KHÔNG áp dụng cho cảnh "toon".
 Cấu trúc gợi ý (6–8 cảnh):
