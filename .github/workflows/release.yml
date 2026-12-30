@@ -1,12 +1,9 @@
 # Phát hành ShortPilot (macOS + Windows) lên repo công khai shortpilot-releases; app đã cài tự cập nhật.
-# Tự chạy mỗi lần push code lên main (phiên bản = <major>.<minor>.<số lần chạy>), hoặc bấm tay:
+# Bản cũ, KHÔNG tự chạy nữa: build.yml phát hành mỗi lần push lên main. Chỉ chạy khi bấm tay:
 # Actions → Release desktop app → Run workflow.
 name: Release desktop app
 
 on:
-  push:
-    branches: [main]
-    paths: ["src/**", "desktop/**", "Cargo.toml", "Cargo.lock"]
   workflow_dispatch:
 
 concurrency:
