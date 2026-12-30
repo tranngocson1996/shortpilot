@@ -130,7 +130,10 @@ pub struct VideoCfg {
     pub bg_to: String,
     /// Màu chữ phụ đề đang đọc
     pub sub_highlight: String,
-    /// File nhạc nền (mp3/m4a) hoặc thư mục nhạc (chọn ngẫu nhiên). Trống = không nhạc
+    /// Nhạc nền: "auto" (AI chọn trong kho miễn phí) | "own" (nhạc của bạn ở `music`) | "off".
+    /// Trống (cấu hình cũ) = "own" nếu đã chọn nhạc, không thì "auto"
+    pub music_mode: String,
+    /// File nhạc riêng (mp3/m4a) hoặc thư mục nhạc (AI chọn theo tên file)
     pub music: String,
     /// Âm lượng nhạc nền 0–1 (tự giảm khi có giọng đọc)
     pub music_volume: f32,
@@ -154,6 +157,7 @@ impl Default for VideoCfg {
             bg_from: "#0f0c29".into(),
             bg_to: "#1e1b4b".into(),
             sub_highlight: "#facc15".into(),
+            music_mode: String::new(),
             music: String::new(),
             music_volume: 0.15,
             sub_words: 3,
@@ -161,6 +165,18 @@ impl Default for VideoCfg {
             sfx: true,
             sfx_volume: 0.6,
             progress_bar: true,
+        }
+    }
+}
+
+impl VideoCfg {
+    pub fn music_mode(&self) -> &'static str {
+        match self.music_mode.trim() {
+            "auto" => "auto",
+            "own" => "own",
+            "off" => "off",
+            _ if self.music.trim().is_empty() => "auto",
+            _ => "own",
         }
     }
 }
@@ -290,6 +306,7 @@ impl Config {
                 }
             }
         };
+        cfg.video.music_mode = cfg.video.music_mode().into();
         env("ANTHROPIC_API_KEY", &mut cfg.secrets.anthropic_api_key);
         env("PEXELS_API_KEY", &mut cfg.secrets.pexels_api_key);
         env("GOOGLE_TTS_KEY", &mut cfg.secrets.google_tts_key);
@@ -335,5 +352,14 @@ mod tests {
         let c: Config = toml::from_str(DEFAULT_TOML).unwrap();
         assert_eq!(c.voice.voice, "vi-VN-NamMinhNeural");
         assert!(c.video.target_seconds >= 15);
+        assert_eq!(c.video.music_mode(), "auto");
+    }
+
+    #[test]
+    fn old_config_keeps_own_music() {
+        let c: Config = toml::from_str("[video]\nmusic = 'D:/nhac'").unwrap();
+        assert_eq!(c.video.music_mode(), "own");
+        let c: Config = toml::from_str("[video]\nmusic = ''").unwrap();
+        assert_eq!(c.video.music_mode(), "auto");
     }
 }

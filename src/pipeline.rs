@@ -1,5 +1,4 @@
 //! Dây chuyền dựng video: kịch bản → giọng đọc → media nền → hình cảnh → phụ đề → ghép video.
-use crate::config::Config;
 use crate::ffmpeg::{write_image_list, Ff};
 use crate::llm::Llm;
 use crate::project::Project;
@@ -180,6 +179,7 @@ impl Engine {
             .clone()
             .context("Dự án chưa có kịch bản")?
             .with_hook(p.hook);
+        self.choose_music(&mut p).await;
         match self.render_inner(&p, sc, "video.mp4", true).await {
             Ok((total, _)) => {
                 p.video = Some(
@@ -212,6 +212,8 @@ impl Engine {
         p.status = "rendering".into();
         p.error = None;
         p.save(&self.data_dir)?;
+        // 3 bản dùng chung 1 bài nhạc, chỉ khác hook
+        self.choose_music(&mut p).await;
         let res: Result<()> = async {
             let mut variants = vec![];
             let mut failed: Vec<String> = vec![];
@@ -755,11 +757,11 @@ impl Engine {
         // 7. Xuất video cuối
         tracing::info!("Xuất video ({total:.1} giây)");
         let out = dir.join(out_name);
-        let music = pick_music(&self.cfg);
+        let music = self.music_bed(p);
         let enc = ff.encoder_args(&self.cfg.video.encoder).await;
         let mix = Mix {
             sub_y: if repo_style { 1380 } else { scene::SUB_Y },
-            music: music.as_deref(),
+            music: music.as_ref(),
             music_vol: self.cfg.video.music_volume,
             sfx: has_sfx.then_some(sfx_wav.as_path()),
             progress: self
@@ -940,35 +942,6 @@ fn scene_starts(texts: &[String], sentences: &[Word], duration: f64) -> Vec<f64>
     out
 }
 
-fn pick_music(cfg: &Config) -> Option<PathBuf> {
-    let m = cfg.video.music.trim();
-    if m.is_empty() {
-        return None;
-    }
-    let p = PathBuf::from(m);
-    if p.is_file() {
-        return Some(p);
-    }
-    if p.is_dir() {
-        let files: Vec<PathBuf> = std::fs::read_dir(&p)
-            .ok()?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|f| {
-                f.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                    ["mp3", "m4a", "wav", "aac", "ogg"].contains(&e.to_lowercase().as_str())
-                })
-            })
-            .collect();
-        if files.is_empty() {
-            return None;
-        }
-        return Some(files[rand::random::<usize>() % files.len()].clone());
-    }
-    tracing::warn!("Không thấy nhạc nền: {m}");
-    None
-}
-
 fn segment_args(
     bg: &Path,
     media: Option<&Media>,
@@ -1093,7 +1066,7 @@ fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path) -> Vec<String> {
 pub struct Mix<'a> {
     /// vị trí dải phụ đề (px từ trên xuống)
     sub_y: u32,
-    music: Option<&'a Path>,
+    music: Option<&'a crate::music::Bed>,
     music_vol: f32,
     sfx: Option<&'a Path>,
     /// màu thanh tiến độ (hex không có #)
@@ -1127,8 +1100,10 @@ fn final_args(
         a.extend([
             s("-stream_loop"),
             s("-1"),
+            s("-ss"),
+            format!("{:.2}", m.start),
             s("-i"),
-            m.to_string_lossy().to_string(),
+            m.file.to_string_lossy().to_string(),
         ]);
         next += 1;
         next - 1
@@ -1144,8 +1119,9 @@ fn final_args(
     match music_idx {
         Some(mi) => {
             fc += &format!(
-                "[1:a]{st},asplit=2[vo][sc];[{mi}:a]{st},volume={:.2}[m];[m][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=350[md];",
-                mix.music_vol
+                "[1:a]{st},asplit=2[vo][sc];[{mi}:a]{st},volume={:.3},afade=t=in:d=0.3,afade=t=out:st={:.2}:d=1.2[m];[m][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=350[md];",
+                mix.music_vol * mix.music.map_or(1.0, |m| m.gain),
+                (total - 1.2).max(0.0)
             );
             parts.push("[vo]".into());
             parts.push("[md]".into());

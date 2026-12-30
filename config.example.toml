@@ -24,7 +24,8 @@ accent = "#a78bfa"
 bg_from = "#0f0c29"
 bg_to = "#1e1b4b"
 sub_highlight = "#facc15"
-music = ""                       # file nhạc hoặc thư mục nhạc (chọn ngẫu nhiên)
+music_mode = "auto"              # auto = AI chọn nhạc miễn phí (CC0) | own = nhạc của bạn | off = không nhạc
+music = ""                       # own: file nhạc, hoặc thư mục nhạc (AI chọn theo tên file)
 music_volume = 0.15
 sub_words = 3
 encoder = "auto"

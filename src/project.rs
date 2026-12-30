@@ -23,6 +23,12 @@ pub struct Project {
     /// Giọng đọc riêng của video (trống = theo Cài đặt)
     #[serde(default)]
     pub voice: Option<String>,
+    /// Nhạc nền của riêng video này: trống = theo Cài đặt | "off" | mã bài trong kho
+    #[serde(default)]
+    pub music: Option<String>,
+    /// Bài đã dùng ở lần dựng gần nhất và lý do chọn
+    #[serde(default)]
+    pub music_pick: Option<MusicPick>,
     /// Hook dùng cho video chính (0 = A, 1 = B, 2 = C)
     #[serde(default)]
     pub hook: usize,
@@ -51,6 +57,24 @@ pub struct Project {
     pub duration: f64,
     #[serde(default)]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MusicPick {
+    /// Mã bài trong kho miễn phí, hoặc đường dẫn file của người dùng
+    pub track: String,
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    /// true = kho miễn phí CC0
+    #[serde(default)]
+    pub free: bool,
+    /// AI đánh giá nội dung và lý do chọn
+    #[serde(default)]
+    pub why: String,
+    /// Dấu vết kịch bản lúc chọn (trống = lần sau chọn lại)
+    #[serde(default)]
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

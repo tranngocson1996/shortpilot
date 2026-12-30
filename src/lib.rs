@@ -11,6 +11,7 @@ pub mod google_tts;
 pub mod icons;
 pub mod ideas;
 pub mod llm;
+pub mod music;
 pub mod pipeline;
 pub mod project;
 pub mod repo;

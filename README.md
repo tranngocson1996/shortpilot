@@ -101,6 +101,8 @@ shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
 - Hình cảnh và phụ đề vẽ bằng SVG → PNG (resvg), ghép bằng concat demuxer của ffmpeg, nên **không cần ffmpeg có libass**
   (bản Homebrew mới đã bỏ libass). Font: thả font riêng (ví dụ Be Vietnam Pro) vào `<thư mục dữ liệu>/fonts`.
 - Vùng an toàn 9:16: nội dung chính ở y 260–1130, phụ đề ở y 1170–1530, tránh thanh tab phía trên và caption/nút phía dưới.
+- Nhạc nền: AI đọc kịch bản, đánh giá không khí rồi chọn 1 trong 39 bài CC0 (`src/music.json`, tải khi dùng, kiểm tra SHA-256),
+  tránh 5 bài các video gần nhất đã dùng. Có thể đổi bài cho từng video, dùng thư mục nhạc riêng (AI chọn theo tên file) hoặc tắt.
 - Mã hoá: VideoToolbox (Mac) / NVENC (Windows có GPU NVIDIA) nếu có, không thì libx264.
 
 ## Lưu ý khi đăng
@@ -108,7 +110,9 @@ shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
 - YouTube, Facebook, TikTok đều hạn chế kiếm tiền với nội dung làm hàng loạt, lặp lại. Luôn đọc lại và sửa kịch bản,
   thêm góc nhìn riêng.
 - Bật nhãn "Nội dung do AI tạo" khi dùng hình người hoặc cảnh trông như thật.
-- Chỉ dùng nhạc miễn phí bản quyền. Không reup phim có bản quyền.
+- Chỉ dùng nhạc miễn phí bản quyền. Kho có sẵn là nhạc CC0, không cần ghi nguồn; nếu vẫn bị nền tảng nhận nhầm bản quyền
+  thì khiếu nại với tên bài và nguồn FreePD. YouTube Audio Library và Pixabay Music không cho app tự tải: tải về rồi chọn
+  thư mục đó trong Cài đặt. Không reup phim có bản quyền.
 
 ## Lộ trình
 
@@ -121,3 +125,4 @@ shortpilot render <id> --ab                  # dựng 3 bản hook A/B/C
 
 - three.js (MIT) — `src/toon/three.*.min.js`
 - Simple Icons (CC0), Lucide (ISC) — tải khi dùng
+- Nhạc nền: FreePD.com (CC0), bản lưu tại archive.org/details/freepd — tải khi dùng

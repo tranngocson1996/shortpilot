@@ -9,6 +9,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 let CFG = null; // config.toml (JSON)
 let TEMPLATES = [];
 let KINDS = [];
+let MUSIC = []; // kho nhạc miễn phí
 let DATA_DIR = "";
 let FFMPEG = null;
 let cur = null; // { project, dir, cover }
@@ -233,6 +234,7 @@ function renderEditor() {
       <label class="small muted" style="font-weight:600">Tiêu đề video</label>
       <input type="text" id="ed-title" value="${esc(s.title)}">
       <div class="row" style="margin-top:10px"><label class="inline small">Giọng đọc <select id="ed-voice">${voiceOptions(p.voice || CFG.voice.voice, p.language || "vi")}</select></label><button class="btn icon" id="ed-voice-play" aria-label="Nghe thử giọng">▶ Nghe thử</button></div>
+      <div class="row wrap" style="margin-top:10px"><label class="inline small" style="white-space:nowrap">Nhạc nền <select id="ed-music" style="max-width:240px">${musicOptions(p.music || "")}</select></label><button class="btn icon" id="ed-music-play" aria-label="Nghe thử nhạc" ${musicId(p) ? "" : "disabled"}>▶ Nghe thử</button></div>
       <div class="muted small" style="margin-top:8px">${s.scenes.length} cảnh · ${words} từ · khoảng ${Math.round(words / 3)} giây</div>
     </div>
     ${hooksHtml(s, p)}
@@ -251,6 +253,28 @@ function renderEditor() {
       <button class="btn primary big" id="ed-render">${p.status === "done" ? "Dựng lại video" : "Dựng video"}</button>
     </div>`;
   bindEditor();
+}
+
+const MUSIC_MOODS = { tech: "Công nghệ, giải thích", news: "Tin nhanh", upbeat: "Vui tươi", funny: "Hài hước", calm: "Nhẹ nhàng", tense: "Căng thẳng, bí ẩn", epic: "Hùng tráng", emotional: "Xúc động" };
+const MUSIC_AUTO = { auto: "AI tự chọn (nhạc miễn phí)", own: "Nhạc của bạn (trong Cài đặt)", off: "Không nhạc (theo Cài đặt)" };
+// bài sẽ nghe thử: bài tự chọn, không thì bài AI đã chọn ở lần dựng trước
+const musicId = (p) => (p.music === "off" ? "" : p.music || (p.music_pick?.free ? p.music_pick.track : ""));
+let musicAudio = null;
+function stopMusic() {
+  musicAudio?.pause();
+  musicAudio = null;
+  const b = $("#ed-music-play");
+  if (b) b.textContent = "▶ Nghe thử";
+}
+function musicOptions(sel) {
+  const o = (v, l) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(l)}</option>`;
+  return (
+    o("", MUSIC_AUTO[CFG.video.music_mode] || MUSIC_AUTO.auto) +
+    o("off", "Không dùng nhạc") +
+    Object.entries(MUSIC_MOODS)
+      .map(([m, l]) => `<optgroup label="${l}">${MUSIC.filter((t) => t.mood === m).map((t) => o(t.id, `${t.title} — ${t.artist}`)).join("")}</optgroup>`)
+      .join("")
+  );
 }
 
 function readScript() {
@@ -296,7 +320,7 @@ async function saveNow() {
   if (!cur) return;
   const script = readScript();
   const hook = +($('input[name="hook-main"]:checked')?.value || 0);
-  cur.project = await call("save_script", { id: cur.project.id, script, voice: $("#ed-voice")?.value || null, hook });
+  cur.project = await call("save_script", { id: cur.project.id, script, voice: $("#ed-voice")?.value || null, hook, music: $("#ed-music")?.value ?? null });
   $("#ed-saved").textContent = "Đã lưu";
 }
 
@@ -309,7 +333,32 @@ function bindEditor() {
     const p = await call("preview_voice", { text, voice: $("#ed-voice").value, rate: CFG.voice.rate });
     new Audio(fileSrc(p)).play();
   };
+  stopMusic();
+  $("#ed-music-play").onclick = async () => {
+    if (musicAudio) return stopMusic();
+    const b = $("#ed-music-play");
+    b.disabled = true;
+    b.textContent = "Đang tải…";
+    try {
+      const f = await call("preview_music", { id: musicId(cur.project) });
+      musicAudio = new Audio(fileSrc(f));
+      musicAudio.volume = 0.5;
+      musicAudio.onended = stopMusic;
+      await musicAudio.play();
+      b.textContent = "■ Dừng";
+    } catch (_) {
+      stopMusic();
+    } finally {
+      b.disabled = false;
+    }
+  };
   $("#editor").addEventListener("change", async (e) => {
+    if (e.target.id === "ed-music") {
+      stopMusic();
+      await saveNow();
+      $("#ed-music-play").disabled = !musicId(cur.project);
+      return;
+    }
     if (e.target.id === "ed-voice" || e.target.dataset.a) return saveNow();
     if (e.target.name === "hook-main") {
       await saveNow();
@@ -387,6 +436,7 @@ function renderSide() {
     ${p.error && p.status !== "error" ? `<div class="card" style="border-color:var(--warning)"><b style="color:var(--warning)">Lưu ý</b><div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(p.error)}</div></div>` : ""}
     ${p.status === "error" ? `<div class="card" style="border-color:var(--danger)"><b style="color:var(--danger)">Lỗi khi dựng</b><div class="small muted" style="white-space:pre-wrap;margin-top:6px">${esc(p.error)}</div></div>` : ""}
     ${p.status === "done" ? `<div class="row wrap" style="margin-bottom:12px"><button class="btn" id="sd-open">Mở video</button><button class="btn" id="sd-dir">Mở thư mục</button></div>` : ""}
+    ${p.status === "done" && p.music_pick ? `<div class="card"><h3>Nhạc nền</h3><div>${esc(p.music_pick.title)}${p.music_pick.artist ? " — " + esc(p.music_pick.artist) : ""}</div><div class="muted small" style="margin-top:6px">${esc(p.music_pick.why)}${p.music_pick.free ? "<br>Nhạc CC0 (FreePD): dùng được cho video kiếm tiền, không cần ghi nguồn." : ""}</div></div>` : ""}
     ${(p.variants || []).length ? `<div class="card"><h3>Bản thử hook</h3><div class="row wrap">${p.variants.map((v) => `<button class="btn" data-vid="${esc(v.video)}">Bản ${v.label} · ${HOOK_LABEL[v.style] || ""}</button>`).join("")}${p.hooks_reel ? `<button class="btn" data-vid="${esc(p.hooks_reel)}">So sánh 3 hook</button>` : ""}</div><div class="muted small" style="margin-top:8px">Đăng 3 bản (hoặc video so sánh) rồi xem bản nào giữ người xem lâu nhất ở 3 giây đầu.</div></div>` : ""}
     ${post ? `<div class="card"><div class="row between"><h3 style="margin:0">Nội dung đăng</h3><button class="btn icon" id="sd-copy">Sao chép</button></div><div class="post" style="margin-top:8px">${esc(post)}</div></div>` : ""}
     <div class="muted small">Đăng lên TikTok/Reels: nhớ bật nhãn "Nội dung do AI tạo" nếu dùng hình người hoặc cảnh trông như thật.</div>`;
@@ -609,7 +659,8 @@ async function renderSettings() {
       ${field("Màu nền (dưới)", "video.bg_to", "color")}
       ${field("Màu chữ phụ đề đang đọc", "video.sub_highlight", "color")}
       ${field("Số từ mỗi cụm phụ đề", "video.sub_words", "number", { min: 1, max: 6 })}
-      ${field("Nhạc nền", "video.music", "text", { placeholder: "Trống = không nhạc", after: `<div class="row" style="margin-top:6px"><button class="btn" id="m-file">Chọn file…</button><button class="btn" id="m-dir">Chọn thư mục (ngẫu nhiên)…</button></div>`, help: "Chỉ dùng nhạc miễn phí bản quyền (YouTube Audio Library, Pixabay Music…)" })}
+      ${field("Nhạc nền", "video.music_mode", "select", { options: [["auto", "AI tự chọn trong kho nhạc miễn phí"], ["own", "Nhạc của tôi (file hoặc thư mục)"], ["off", "Không dùng nhạc"]], help: `AI đọc kịch bản, đánh giá cảm xúc rồi chọn bài hợp nhất trong ${MUSIC.length} bài CC0 (không cần ghi nguồn). Bài được chọn tự tải 1 lần. Muốn đổi bài cho riêng 1 video: chọn ở mục Nhạc nền trong kịch bản.` })}
+      ${field("Nhạc của tôi", "video.music", "text", { placeholder: "File hoặc thư mục nhạc", after: `<div class="row" style="margin-top:6px"><button class="btn" id="m-file">Chọn file…</button><button class="btn" id="m-dir">Chọn thư mục…</button></div>`, help: "Thư mục nhiều bài: AI chọn theo tên file, nên đặt tên gợi tả (vd: vui-nhon-ukulele.mp3). Chỉ dùng nhạc miễn phí bản quyền: YouTube Audio Library và Pixabay Music không cho app tự tải, bạn tải về rồi thả vào thư mục này." })}
       ${field("Âm lượng nhạc", "video.music_volume", "range", { min: 0, max: 0.5, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
       ${field("Hiệu ứng âm thanh", "video.sfx", "checkbox", { help: "Whoosh khi chuyển cảnh, pop khi hiện ý mới, tiếng gõ phím khi hiện code. Muốn dùng âm thanh riêng: thả file whoosh / pop / click / boom / ding (.wav/.mp3) vào thư mục sfx trong thư mục dữ liệu." })}
       ${field("Âm lượng hiệu ứng", "video.sfx_volume", "range", { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
@@ -732,6 +783,8 @@ function bindSettings() {
     if (f) {
       CFG.video.music = f;
       $('[data-p="video.music"]').value = f;
+      CFG.video.music_mode = "own";
+      $('[data-p="video.music_mode"]').value = "own";
       saveCfg();
     }
   };
@@ -740,6 +793,8 @@ function bindSettings() {
     if (f) {
       CFG.video.music = f;
       $('[data-p="video.music"]').value = f;
+      CFG.video.music_mode = "own";
+      $('[data-p="video.music_mode"]').value = "own";
       saveCfg();
     }
   };
@@ -832,6 +887,7 @@ $("#upd-go").onclick = installUpdate;
   CFG = s.config;
   TEMPLATES = s.templates;
   KINDS = s.scene_kinds;
+  MUSIC = s.music || [];
   DATA_DIR = s.data_dir;
   FFMPEG = s.ffmpeg;
   $("#secs").value = String(CFG.video.target_seconds);

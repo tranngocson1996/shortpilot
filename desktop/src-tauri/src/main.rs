@@ -135,6 +135,7 @@ fn get_settings(st: State<St>) -> Result<Value, String> {
         "templates": script::templates(),
         "ffmpeg": ff,
         "scene_kinds": script::SCENE_KINDS,
+        "music": shortpilot::music::library(),
         // SHORTPILOT_SCREEN=projects|settings|log|project:<id>: mở thẳng màn hình đó (tiện kiểm thử)
         "start": std::env::var("SHORTPILOT_SCREEN").ok(),
     }))
@@ -202,6 +203,7 @@ fn save_script(
     seconds: Option<u32>,
     voice: Option<String>,
     hook: Option<usize>,
+    music: Option<String>,
 ) -> Result<Project, String> {
     let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
     if p.status == "rendering" {
@@ -218,6 +220,9 @@ fn save_script(
     }
     if let Some(h) = hook {
         p.hook = h;
+    }
+    if let Some(m) = music {
+        p.music = Some(m).filter(|x| !x.is_empty());
     }
     if p.status != "done" {
         p.status = "ready".into();
@@ -461,6 +466,19 @@ async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
     Ok(json!(out))
 }
 
+/// Tải (nếu chưa có) 1 bài trong kho nhạc miễn phí để nghe thử
+#[tauri::command]
+async fn preview_music(st: State<'_, St>, id: String) -> Result<PathBuf, String> {
+    let eng = st.engine()?;
+    let t = shortpilot::music::library()
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or("Không có bài này")?;
+    shortpilot::music::ensure(&eng.http, &eng.data_dir, t)
+        .await
+        .map_err(err)
+}
+
 #[tauri::command]
 async fn preview_voice(
     st: State<'_, St>,
@@ -576,6 +594,7 @@ fn main() {
             new_from_idea,
             voices,
             preview_voice,
+            preview_music,
             list_models
         ])
         .setup(|app| {
