@@ -98,7 +98,7 @@ impl Engine {
             tracing::info!("Lấy thông tin repo {r}");
             let (info, raw, html) = crate::repo::fetch(&self.http, &r).await?;
             topic_ai = format!(
-                "Review repo GitHub: {} (⭐ {} sao, ngôn ngữ {})\nLink: {}\nMô tả: {}\nTopics: {}\nGhi chú của người dùng: {}\n\nREADME (nguyên văn, có thể bị cắt — chỉ để tham khảo; lời đọc, tiêu đề, nhãn vẫn viết bằng ngôn ngữ của video; riêng focus là câu chép NGUYÊN VĂN từ README):\n{}",
+                "Review repo GitHub: {} (⭐ {} sao, ngôn ngữ {})\nLink: {}\nMô tả: {}\nTopics: {}\nGhi chú của người dùng: {}\n\nLỆNH THẬT trong README (cảnh terminal chỉ dùng các lệnh này):\n{}\n\nREADME (nguyên văn, có thể bị cắt — chỉ để tham khảo; lời đọc, tiêu đề, nhãn vẫn viết bằng ngôn ngữ của video; riêng focus là câu chép NGUYÊN VĂN từ README):\n{}",
                 info.full_name,
                 info.stars,
                 info.language,
@@ -106,6 +106,7 @@ impl Engine {
                 info.description,
                 info.topics.join(", "),
                 topic.trim(),
+                crate::repo::readme_commands(&raw).into_iter().take(8).collect::<Vec<_>>().join("\n"),
                 crate::sources::truncate(&crate::repo::readme_digest(&raw), 5000)
             );
             std::fs::create_dir_all(p.dir(&self.data_dir))?;
@@ -127,6 +128,7 @@ impl Engine {
         let mut sc = sc;
         if let Ok(raw) = std::fs::read_to_string(p.dir(&self.data_dir).join("readme.src.md")) {
             crate::repo::fill_focus(&mut sc, &raw);
+            crate::repo::fix_commands(&mut sc, &raw);
         }
         p.script = Some(sc);
         p.provider = provider;
@@ -606,7 +608,7 @@ impl Engine {
             let mut readme = serde_json::Value::Null;
             if !html.is_empty() {
                 tracing::info!("Chụp README {}", info.full_name);
-                let (tiles, h, rects) =
+                let (tiles, h, rects, images) =
                     crate::repo::shoot(&browser, &work, &info.full_name, &html, &focus).await?;
                 for (k, v) in repo_scenes.iter_mut().enumerate() {
                     let r = rects.get(k).cloned().flatten();
@@ -618,7 +620,7 @@ impl Engine {
                 let urls: Vec<String> = (0..tiles.len())
                     .map(|i| format!("/file/readme-{i:02}.png"))
                     .collect();
-                readme = serde_json::json!({"tiles": urls, "tile_h": crate::repo::README_TILE, "w": crate::repo::README_W, "h": h});
+                readme = serde_json::json!({"tiles": urls, "tile_h": crate::repo::README_TILE, "w": crate::repo::README_W, "h": h, "images": images});
             }
             let spec = serde_json::json!({"page": "repo.html", "fps": FPS, "lang": p.language, "handle": look.handle, "repo": info, "readme": readme, "scenes": repo_scenes});
             crate::toon::render_frames(&browser, &spec, &work).await?;
@@ -673,6 +675,7 @@ impl Engine {
 
         // 5. Phụ đề karaoke
         tracing::info!("Vẽ phụ đề ({} từ)", words.len());
+        let breaks: Vec<f64> = sentences.iter().map(|x| x.start).collect();
         let subs = scene::subtitle_frames(
             &words,
             total,
@@ -680,6 +683,7 @@ impl Engine {
             &look.highlight,
             &work,
             repo_style,
+            &breaks,
         )?;
         let subs_list = work.join("subs.txt");
         write_image_list(&subs_list, &subs)?;

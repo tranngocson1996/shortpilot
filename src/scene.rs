@@ -49,6 +49,16 @@ fn fontdb() -> Arc<usvg::fontdb::Database> {
     DB.get_or_init(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_system_fonts();
+        // Windows xếp Arial Black vào họ "Arial" (độ đậm 900) nên chữ 800–900 chọn trúng nó, mà font này thiếu
+        // chữ có dấu tiếng Việt (ỡ, ắ, ệ…) → những từ đó rơi sang font mảnh. Bỏ đi để dùng Arial Bold (đủ dấu).
+        let black: Vec<_> = db
+            .faces()
+            .filter(|f| f.post_script_name == "Arial-Black")
+            .map(|f| f.id)
+            .collect();
+        for id in black {
+            db.remove_face(id);
+        }
         // người dùng có thể thả font riêng (vd Be Vietnam Pro) vào <thư mục dữ liệu>/fonts
         let extra = crate::default_data_dir().join("fonts");
         if extra.is_dir() {
@@ -956,7 +966,8 @@ pub struct Cue {
 }
 
 /// Gom từ thành cụm ≤ max_words; ngắt cụm khi có quãng nghỉ (hết câu)
-pub fn cues(words: &[Word], max_words: usize) -> Vec<Cue> {
+/// `breaks`: mốc bắt đầu từng câu, cụm phụ đề không được dính 2 câu vào nhau
+pub fn cues(words: &[Word], max_words: usize, breaks: &[f64]) -> Vec<Cue> {
     let mut out: Vec<Cue> = vec![];
     let mut cur: Vec<&Word> = vec![];
     let flush = |cur: &mut Vec<&Word>, out: &mut Vec<Cue>| {
@@ -972,7 +983,8 @@ pub fn cues(words: &[Word], max_words: usize) -> Vec<Cue> {
     };
     for w in words {
         let gap = cur.last().map(|l| w.start - l.end).unwrap_or(0.0);
-        if cur.len() >= max_words.max(1) || gap > 0.3 {
+        let new_sentence = breaks.iter().any(|b| (b - w.start).abs() < 1e-6);
+        if cur.len() >= max_words.max(1) || gap > 0.3 || new_sentence {
             flush(&mut cur, &mut out);
         }
         cur.push(w);
@@ -1102,10 +1114,11 @@ pub fn subtitle_frames(
     highlight: &str,
     dir: &Path,
     boxed: bool,
+    breaks: &[f64],
 ) -> Result<Vec<(PathBuf, f64)>> {
     let blank = dir.join("sub-blank.png");
     render_png(&svg_doc(W, SUB_H, ""), W, SUB_H, &blank)?;
-    let cs = cues(words, max_words);
+    let cs = cues(words, max_words, breaks);
     let mut out: Vec<(PathBuf, f64)> = vec![];
     let mut t = 0.0;
     let mut n = 0;
@@ -1170,10 +1183,14 @@ mod tests {
             w("d", 0.6, 0.8),
             w("e", 1.5, 1.7),
         ];
-        let c = cues(&ws, 3);
+        let c = cues(&ws, 3, &[]);
         assert_eq!(c.len(), 3);
         assert_eq!(c[0].words, vec!["a", "b", "c"]);
         assert_eq!(c[2].words, vec!["e"]);
+        // câu mới bắt đầu ở "c" → tách cụm
+        let c = cues(&ws, 3, &[0.0, 0.4]);
+        assert_eq!(c[0].words, vec!["a", "b"]);
+        assert_eq!(c[1].words, vec!["c", "d"]);
     }
 
     #[test]

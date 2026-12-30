@@ -77,13 +77,16 @@ function wrap(text, maxW) {
   if (cur) out.push(cur); return out;
 }
 // tiêu đề 2 màu: "Dòng trắng|dòng màu"
-function title(text, x, y, size, color, t, delay = 0, align = 'left') {
+// maxH: chiều cao tối đa, chữ tự nhỏ lại cho vừa (không đè lên phần dưới)
+function title(text, x, y, size, color, t, delay = 0, align = 'left', maxH = 460) {
   const k = easeOut((t - delay) / 0.4); if (k <= 0) return y;
   const parts = (text || '').split('|');
   g.save(); g.globalAlpha = k; g.translate(0, (1 - k) * 34); g.textAlign = align; g.textBaseline = 'alphabetic';
   let fs = size; g.font = `900 ${fs}px ${FONT}`;
   const maxW = W - 2 * 64;
   while (fs > 48 && parts.some((p) => g.measureText(p.trim()).width > maxW * 1.6)) { fs -= 4; g.font = `900 ${fs}px ${FONT}`; }
+  const rows = () => parts.reduce((n, p) => n + wrap(p.trim(), maxW).length, 0);
+  while (fs > 40 && rows() * fs * 1.14 > maxH) { fs -= 2; g.font = `900 ${fs}px ${FONT}`; }
   parts.forEach((p, i) => {
     for (const line of wrap(p.trim(), maxW)) {
       g.fillStyle = i === 0 ? '#ffffff' : color;
@@ -99,7 +102,13 @@ function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
 function chips(items, x0, y0, color, t, start = 0.6, gap = 0.25, cols = 0) {
   g.font = `800 40px ${FONT}`;
   let x = x0, y = y0; const hgt = 76;
+  if (cols) { // chữ dài thì thu nhỏ cả hàng cho vừa ô
+    const room = (W - 2 * x0 - (cols - 1) * 20) / cols - 48; let fs = 40;
+    while (fs > 18 && items.some((it) => g.measureText(it).width > room)) { fs -= 2; g.font = `800 ${fs}px ${FONT}`; }
+  }
+  const chipFont = g.font;
   items.forEach((it, i) => {
+    g.font = chipFont;
     const k = back((t - start - i * gap) / 0.35); if (k <= 0.01) return;
     const w = cols ? (W - 2 * x0 - (cols - 1) * 20) / cols : g.measureText(it).width + 56;
     if (!cols && x + w > W - x0) { x = x0; y += hgt + 16; }
@@ -125,6 +134,27 @@ function camFor(rect, k = 0) {
   const left = clamp(rx - 24, 0, RW - viewW);
   const top = clamp(ry + rh / 2 - viewH * 0.45, 0, Math.max(0, RH - viewH));
   return { left, top, zoom };
+}
+// hình minh hoạ thật trong README, chia đều cho các cảnh không có khung README
+const photoFor = new Map();
+{
+  const pics = (spec.readme && spec.readme.images) || [];
+  const users = spec.scenes.filter((s) => ['repo_intro', 'usecase', 'ask', 'outro'].includes(s.kind));
+  if (pics.length) users.slice(0, Math.max(pics.length, 1)).forEach((s, k, a) => photoFor.set(s.idx, pics[Math.floor((k * pics.length) / a.length)]));
+}
+// vẽ hình phủ kín khung (cắt phần thừa), phóng chậm cho có chuyển động
+function photo(sd, x, y, w, h, t, delay = 0.2) {
+  const p = photoFor.get(sd.idx); const k = easeOut((t - delay) / 0.4); if (!p || k <= 0 || h < 120) return;
+  const [px, py, pw, ph] = p; const z = 1.02 + 0.08 * clamp(t / Math.max(sd.dur, 1), 0, 1);
+  const s = Math.min(pw / w, ph / h) / z, cw = w * s, ch = h * s;
+  g.save(); g.globalAlpha = k; g.translate(0, (1 - k) * 30);
+  g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 36; rr(x, y, w, h, 24); g.fillStyle = '#0d1424'; g.fill(); g.shadowBlur = 0;
+  g.save(); rr(x, y, w, h, 24); g.clip(); drawReadme(px + (pw - cw) / 2, py + (ph - ch) / 2, cw, ch, x, y, w, h); g.restore();
+  g.font = `600 24px ${FONT}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+  const cap = spec.lang === 'en' ? 'Image: repo README' : 'Ảnh: README của repo'; const tw = g.measureText(cap).width;
+  rr(x + w - tw - 36, y + h - 50, tw + 24, 38, 10); g.fillStyle = 'rgba(0,0,0,0.6)'; g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillText(cap, x + w - 24, y + h - 23);
+  g.restore();
 }
 function browser(sd, t) {
   const k = easeOut(t / 0.35);
@@ -174,11 +204,18 @@ function sceneIntro(sd, t) {
   const meta = [`⭐ ${r.stars >= 1000 ? (r.stars / 1000).toFixed(1) + 'k' : r.stars || 0}`, r.language].filter(Boolean).join('  ·  ');
   g.fillText(meta, ax + 140, ay + 92);
   g.restore();
+  if (photoFor.has(sd.idx)) {
+    const y = title(sd.text, 64, 440, 92, tone(sd.tone), t, 0, 'left', 240), items = (sd.items || []).slice(0, 3);
+    const bottom = items.length ? 1020 : 1120;
+    photo(sd, 60, y + 10, 960, bottom - y - 10, t, 0);
+    if (items.length) chips(items, 60, 1042, tone(sd.tone), t, 0.7, 0.18, items.length);
+    return;
+  }
   const y = title(sd.text, 64, 470, 104, tone(sd.tone), t, 0.15);
   chips(sd.items || [], 60, Math.max(y + 30, 760), tone(sd.tone), t, 0.7, 0.18, 2);
 }
 function sceneReadme(sd, t) {
-  title(sd.text, 64, 110, 80, tone(sd.tone), t);
+  title(sd.text, 64, 110, 80, tone(sd.tone), t, 0, 'left', CARD.y - 120);
   const r = browser(sd, t);
   chips(sd.items || [], 60, CARD.y + CARD.h + 30, tone(sd.tone), t, 1.1, 0.3);
   return r;
@@ -190,8 +227,22 @@ function sceneUse(sd, t) {
   g.font = `800 40px ${FONT}`; g.fillStyle = tone(sd.tone); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillText(`${String(sd.use_no).padStart(2, '0')} — ${spec.lang === 'en' ? 'USE CASE' : 'ÁP DỤNG'}`, 64, 330);
   g.restore();
-  const y = title(sd.text, 64, 360, 96, tone(sd.tone), t, 0.1);
+  const pic = photoFor.has(sd.idx);
+  const y = title(sd.text, 64, 360, pic ? 80 : 96, tone(sd.tone), t, 0.1, 'left', pic ? 200 : 460);
   const items = sd.items || [];
+  if (pic) {
+    let yy = y + 20;
+    items.slice(0, 3).forEach((it, i) => {
+      const a = easeOut((t - 0.5 - i * 0.3) / 0.3);
+      g.save(); g.globalAlpha = Math.max(0, a); g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillStyle = tone(sd.tone); g.beginPath(); g.arc(78, yy, 8, 0, Math.PI * 2); g.fill();
+      let fs = 40; g.font = `700 ${fs}px ${FONT}`; while (fs > 26 && g.measureText(it).width > 900) { fs -= 2; g.font = `700 ${fs}px ${FONT}`; }
+      g.fillStyle = '#e8eefc'; g.fillText(it, 106, yy + 2); g.restore();
+      yy += 60;
+    });
+    photo(sd, 60, yy, 960, 1120 - yy, t, 0.15);
+    return;
+  }
   if (items.length) {
     const top = Math.max(y + 40, 640), rowH = 92, h = 50 + items.length * rowH;
     const kk = easeOut((t - 0.5) / 0.4);
@@ -210,6 +261,7 @@ function sceneUse(sd, t) {
   }
 }
 function sceneAsk(sd, t) {
+  photo(sd, 60, 250, 960, 350, t, 0);
   const k = back((t - 0.2) / 0.45); if (k <= 0) return;
   g.font = `800 66px ${FONT}`;
   const lines = wrap(sd.text, 760); const w = Math.min(900, Math.max(...lines.map((l) => g.measureText(l).width)) + 110), h = lines.length * 84 + 80;
@@ -223,6 +275,7 @@ function sceneAsk(sd, t) {
   g.restore();
 }
 function sceneOutro(sd, t) {
+  photo(sd, 60, 250, 960, 290, t, 0);
   const y = title(sd.text, 64, 560, 92, tone(sd.tone || 'blue'), t, 0, 'center');
   const k = back((t - 0.5) / 0.4); if (k <= 0) return;
   const by = Math.max(y + 40, 820);

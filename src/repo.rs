@@ -132,6 +132,22 @@ html,body{{margin:0;background:#fff}} .markdown-body{{box-sizing:border-box;widt
 /// (ảnh gấp đôi) → Edge/Chrome trả về ảnh trắng; mảnh nhỏ cũng tránh vượt cỡ gói DevTools (16 MB).
 pub const README_TILE: u32 = 1000;
 
+/// Khung bao [x, y, rộng, cao] của các hình minh hoạ đủ lớn trong README (bỏ badge, logo, biểu đồ sao)
+const IMAGES_JS: &str = r#"[...document.images].filter(i => {
+  const r = i.getBoundingClientRect();
+  return i.complete && i.naturalWidth > 0 && r.width >= 260 && r.height >= 140 && r.width / r.height < 3.2
+    && r.bottom + scrollY <= 16000
+    && !/badge|shields\.io|star-history|contrib|sponsor|logo/i.test(i.src + ' ' + i.alt);
+}).map(i => { const r = i.getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY, r.width, r.height]; })"#;
+
+/// Kết quả chụp: các mảnh ảnh, chiều cao trang, khung từng đoạn focus, khung các hình minh hoạ
+pub type Shot = (
+    Vec<std::path::PathBuf>,
+    f64,
+    Vec<Option<[f64; 4]>>,
+    Vec<[f64; 4]>,
+);
+
 /// Chụp README (toàn trang, thành nhiều mảnh readme-00.png, readme-01.png…) và lấy khung bao của từng đoạn `focus` (toạ độ px CSS)
 pub async fn shoot(
     browser_bin: &Path,
@@ -139,7 +155,7 @@ pub async fn shoot(
     repo: &str,
     html: &str,
     focus: &[String],
-) -> Result<(Vec<std::path::PathBuf>, f64, Vec<Option<[f64; 4]>>)> {
+) -> Result<Shot> {
     let page = work.join("readme.html");
     std::fs::write(&page, readme_page(repo, html))?;
     let mut b = Browser::launch(browser_bin, work).await?;
@@ -177,6 +193,8 @@ pub async fn shoot(
             serde_json::to_string(focus)?
         );
         let rects: Vec<Option<[f64; 4]>> = serde_json::from_value(b.eval(&js).await?).unwrap_or_default();
+        let images: Vec<[f64; 4]> =
+            serde_json::from_value(b.eval(IMAGES_JS).await?).unwrap_or_default();
         let mut tiles = vec![];
         let mut y = 0.0_f64;
         while y < height {
@@ -190,7 +208,7 @@ pub async fn shoot(
             tiles.push(out);
             y += h;
         }
-        Ok((tiles, height, rects))
+        Ok((tiles, height, rects, images))
     }
     .await;
     b.close().await;
@@ -231,6 +249,74 @@ pub fn readme_digest(md: &str) -> String {
         out += "\n";
     }
     out
+}
+
+/// Các lệnh thật trong khối code của README (cài đặt, chạy)
+pub fn readme_commands(md: &str) -> Vec<String> {
+    const BINS: [&str; 22] = [
+        "git", "pip", "pip3", "pipx", "python", "python3", "npm", "npx", "pnpm", "yarn", "bun",
+        "cargo", "brew", "docker", "uv", "uvx", "go", "claude", "codex", "curl", "winget", "make",
+    ];
+    let mut out: Vec<String> = vec![];
+    let mut in_code = false;
+    for line in md.lines() {
+        let t = line.trim();
+        if t.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if !in_code {
+            continue;
+        }
+        let c = t
+            .trim_start_matches("$ ")
+            .split(" #")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let first = c.split_whitespace().next().unwrap_or("");
+        if BINS.contains(&first) && c.contains(' ') && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Cảnh terminal: lệnh AI viết không có trong README → thay bằng lệnh thật gần nhất, không có thì bỏ
+pub fn fix_commands(sc: &mut crate::script::Script, md: &str) {
+    let cmds = readme_commands(md);
+    if cmds.is_empty() {
+        return;
+    }
+    for scn in sc.scenes.iter_mut().filter(|x| x.kind == "terminal") {
+        let mut fixed: Vec<String> = vec![];
+        for it in &scn.items {
+            let Some(cmd) = it.trim().strip_prefix("$ ") else {
+                fixed.push(it.clone());
+                continue;
+            };
+            let line = if cmds.iter().any(|c| c == cmd.trim()) {
+                Some(it.clone())
+            } else {
+                let want = words(cmd);
+                cmds.iter()
+                    .map(|c| (words(c).intersection(&want).count(), c))
+                    .filter(|(n, _)| *n >= 2)
+                    .max_by_key(|(n, _)| *n)
+                    .map(|(_, c)| format!("$ {c}"))
+            };
+            if let Some(l) = line {
+                if !fixed.contains(&l) {
+                    fixed.push(l);
+                }
+            }
+        }
+        if !fixed.iter().any(|l| l.starts_with("$ ")) {
+            fixed = cmds.iter().take(2).map(|c| format!("$ {c}")).collect();
+        }
+        scn.items = fixed;
+    }
 }
 
 /// Các câu "trích được" trong README (bỏ markdown), dùng để tự chọn đoạn khoanh
@@ -317,6 +403,21 @@ mod tests {
             Some("vercel/next.js")
         );
         assert_eq!(parse_repo("Review repo vercel/next.js hay"), None);
+    }
+
+    #[test]
+    fn replaces_invented_commands() {
+        let md = "```bash\nclaude plugin marketplace add a/tool\nclaude plugin install tool@tool   # note\npip install numpy\n```\n";
+        let mut sc = crate::script::Script {
+            scenes: vec![crate::script::Scene {
+                kind: "terminal".into(),
+                items: vec!["$ claude plugin install tool".into(), "$ foo bar".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        fix_commands(&mut sc, md);
+        assert_eq!(sc.scenes[0].items, vec!["$ claude plugin install tool@tool"]);
     }
 
     #[test]

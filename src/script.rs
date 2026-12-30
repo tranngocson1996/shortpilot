@@ -191,15 +191,15 @@ const KIND_DOC: &[(&str, &str)] = &[
     ),
     (
         "repo_intro",
-        r#""repo_intro": giới thiệu repo. text = tiêu đề 2 phần ngăn bởi "|" (phần sau tô màu), ví dụ "Cho AI “mắt”|nhìn Internet 👁"; items = 4–6 nhãn ngắn có emoji đầu, ví dụ "🔒 Reddit"; tone = màu nhấn."#,
+        r#""repo_intro": giới thiệu repo. text = tiêu đề 2 phần ngăn bởi "|" (phần sau tô màu), ví dụ "Cho AI “mắt”|nhìn Internet 👁"; items = 2–3 nhãn rất ngắn (tối đa 3 từ, KHÔNG emoji), ví dụ "Reddit"; tone = màu nhấn."#,
     ),
     (
         "readme",
-        r#""readme": zoom vào README thật. text = tiêu đề 2 phần ngăn bởi "|" (ví dụ "Agent thường|bị chặn ở đâu?"); focus = một câu trích NGUYÊN VĂN, ngắn (4–10 từ) có thật trong README, đúng chỗ đang nói tới; items = 1–3 nhãn có emoji (ví dụ "🔒 Cần đăng nhập"); tone = red khi nói vấn đề/cảnh báo, green khi nói điểm tốt, blue khi trung tính."#,
+        r#""readme": zoom vào README thật. text = tiêu đề 2 phần ngăn bởi "|" (ví dụ "Agent thường|bị chặn ở đâu?"); focus = một câu trích NGUYÊN VĂN, ngắn (4–10 từ) có thật trong README, đúng chỗ đang nói tới; items = 0–2 nhãn ngắn, KHÔNG emoji (ví dụ "Cần đăng nhập"); tone = red khi nói vấn đề/cảnh báo, green khi nói điểm tốt, blue khi trung tính."#,
     ),
     (
         "usecase",
-        r#""usecase": một cách áp dụng thực tế. text = emoji + tiêu đề 2 phần ngăn bởi "|", ví dụ "🔍 Nghiên cứu|thị trường"; items = 0–3 dòng ví dụ minh hoạ ngắn; tone khác nhau giữa các cảnh usecase."#,
+        r#""usecase": một cách áp dụng thực tế. text = tiêu đề 2 phần ngăn bởi "|" (KHÔNG emoji), ví dụ "Nghiên cứu|thị trường"; items = 0–2 dòng ví dụ minh hoạ ngắn; tone khác nhau giữa các cảnh usecase."#,
     ),
     (
         "ask",
@@ -618,6 +618,43 @@ async fn fill_hooks(llm: &Llm, cfg: &Config, s: &mut Script, lang: &str) {
     clean_hooks(s);
 }
 
+/// Cụm từ sáo hay gặp trong lời văn AI (nhiều cụm trong 1 kịch bản → bắt viết lại)
+const CLICHES: [&str; 20] = [
+    "trong tích tắc",
+    "trong 1 nốt nhạc",
+    "trong một nốt nhạc",
+    "thay đổi cuộc chơi",
+    "không thể bỏ qua",
+    "đừng bỏ lỡ",
+    "khó tin",
+    "bứt phá",
+    "đột phá",
+    "kỷ nguyên",
+    "sức mạnh của",
+    "siêu tốc",
+    "cực nhanh",
+    "cực đỉnh",
+    "tuyệt vời",
+    "hoàn hảo",
+    "giải pháp tối ưu",
+    "điểm hay nhất là",
+    "chỉ với một câu lệnh",
+    "biến ý tưởng thành",
+];
+
+fn cliches(s: &Script) -> Vec<&'static str> {
+    let all = s
+        .scenes
+        .iter()
+        .map(|x| format!("{} {}", x.narration, x.text))
+        .chain(s.hooks.iter().map(|h| format!("{} {}", h.narration, h.text)))
+        .chain([s.title.clone(), s.caption.clone()])
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    CLICHES.iter().copied().filter(|c| all.contains(c)).collect()
+}
+
 /// Kịch bản có đủ dùng không (đủ cảnh, đủ loại cảnh bắt buộc, có hook)
 fn problems(s: &Script, t: &Template, seconds: u32) -> Option<String> {
     let body = s.scenes.iter().filter(|x| x.kind != "outro").count();
@@ -641,6 +678,13 @@ fn problems(s: &Script, t: &Template, seconds: u32) -> Option<String> {
         .any(|x| x.narration.split_whitespace().count() > 45)
     {
         return Some("có cảnh lời đọc quá dài (tối đa ~40 từ mỗi cảnh)".into());
+    }
+    let c = cliches(s);
+    if c.len() >= 2 {
+        return Some(format!(
+            "lời văn sáo, nghe như AI viết: \"{}\". Thay bằng chi tiết cụ thể (con số, tên, thao tác)",
+            c.join("\", \"")
+        ));
     }
     None
 }
@@ -678,6 +722,12 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
                 "bullets".into()
             };
             sc.items = sc.items.iter().map(|r| r.replace('|', "–")).collect();
+        }
+        // dấu "|" (tiêu đề 2 màu) chỉ các cảnh review repo hiểu, cảnh khác sẽ in nguyên ra màn hình
+        if !matches!(sc.kind.as_str(), "repo_intro" | "readme" | "usecase" | "outro") {
+            if let Some((a, _)) = sc.text.split_once('|') {
+                sc.text = a.trim().to_string();
+            }
         }
         sc.icons = sc
             .icons

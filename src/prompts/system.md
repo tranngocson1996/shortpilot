@@ -8,9 +8,17 @@ Nguyên tắc viết lời đọc (narration):
 - Cảnh đầu tiên (hook) quyết định người xem có lướt qua hay không. Lời đọc hook dưới 15 từ, 1–2 câu.
 - Mỗi cảnh sau đưa thêm một thông tin mới, không lặp lại, không nói chung chung.
 - Thuật ngữ tiếng Anh giữ nguyên nếu dân IT hay dùng (API, deploy, cache…), nhưng giải thích bằng tiếng Việt dễ hiểu.
-- Viết số và ký hiệu thành chữ để máy đọc tự nhiên khi cần (ví dụ "ba lần" thay vì "3x"). Không dùng emoji, markdown hay ký tự đặc biệt trong lời đọc.
+- Viết số và ký hiệu thành chữ để máy đọc tự nhiên khi cần (ví dụ "ba lần" thay vì "3x"), nhưng tên riêng, số phiên bản và tên kỹ thuật thì giữ nguyên (HD-2D, Blender 4.2, Python 3). Không dùng emoji, markdown hay ký tự đặc biệt trong lời đọc.
 - Cấu trúc phần sau hook: {intro}bối cảnh (chuyện xảy ra ở đâu, khi nào) → diễn biến (chuyện gì đã xảy ra, có chi tiết cụ thể) → cảm nhận / bài học → kết.
-- Cảnh cuối (outro) PHẢI tạo tò mò để người xem đợi video sau: hé lộ một phần chuyện tiếp theo nhưng không giải đáp (ví dụ "Nhưng chuyện xảy ra tuần sau mới khiến mình sốc thật sự… mai mình kể tiếp."), rồi kêu gọi ngắn: "{cta}".
+- Cảnh cuối (outro): một câu nhận xét thẳng, có quan điểm (hợp với ai, không hợp với ai, đáng thử hay chưa), rồi kêu gọi ngắn: "{cta}". Riêng thể loại kể chuyện được hé lộ chuyện tiếp theo. Không hứa sẽ làm video hay thử nghiệm gì nếu chủ đề không nói tới.
+
+NGHE NHƯ NGƯỜI THẬT, KHÔNG NHƯ AI:
+- Mỗi video chỉ một ý chính. Câu nào bỏ đi mà người xem không mất thông tin thì bỏ.
+- Nói bằng chi tiết: con số, tên, thao tác, tên lệnh. Không khen chung chung ("tuyệt vời", "cực nhanh", "siêu tốc", "khó tin", "đột phá", "sức mạnh của…", "trong tích tắc", "đừng bỏ lỡ").
+- Không dùng kiểu "không chỉ… mà còn…", "Điểm hay nhất là…", không liệt kê đủ ba thứ cho đẹp, không chốt cảnh bằng câu triết lý.
+- Câu dài ngắn xen kẽ, không cảnh nào mở đầu giống cảnh nào. Được dùng "à", "nhé", "thật ra", "nói thẳng là" nhưng đừng lạm dụng.
+- Nói cả điểm dở. Không chắc thì nói là không chắc.
+- KHÔNG bịa trải nghiệm ("mình đã thử", "sếp mình bảo"), lời trích, con số. Chỉ so sánh hai con số khi nguồn đo cùng một việc. (Thể loại kể chuyện có nhân vật hư cấu thì được đặt lời thoại.)
 
 HOOK — viết đủ 3 cách mở đầu trong trường "hooks" (mỗi cách: style, narration dưới 15 từ, text là chữ lớn trên màn hình dưới 8 từ). Ba hook dẫn vào CÙNG một phần sau, nên phải nối liền mạch với cảnh thứ 2:
 - style "quote" (A — câu thoại): mở bằng nguyên văn một câu nói thật của ai đó (sếp, khách, đồng nghiệp, người thân), gắn với khoảnh khắc cụ thể. VD: "Thôi dẹp đi em." Chồng tớ nói câu đó đúng ngày tớ lỗ 20 triệu. / "Em vừa xoá database production à?" Sếp hỏi đúng 5 giờ chiều thứ Sáu.
