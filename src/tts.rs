@@ -187,7 +187,9 @@ pub async fn speak_any(
     rate: &str,
     pitch: &str,
 ) -> Result<Speech> {
-    if crate::systts::is_sys_voice(voice) {
+    if crate::bambu::is_bambu_voice(voice) {
+        crate::bambu::speak(http, &[text.to_string()], voice, rate).await
+    } else if crate::systts::is_sys_voice(voice) {
         crate::systts::speak(text, voice, rate).await
     } else if crate::eleven::is_eleven_voice(voice) {
         crate::eleven::speak(http, &keys.eleven, text, voice, rate).await
@@ -207,6 +209,18 @@ pub async fn speak(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<S
     Ok(join_parts(parts, text))
 }
 
+/// Giọng dự phòng cùng giới tính khi máy chủ Edge ngắt kết nối liên tục với giọng Việt:
+/// giọng Bambu nếu đã tải về máy (`offline`), không thì giọng Edge đa ngôn ngữ (đọc được tiếng Việt)
+pub fn fallback_voice(voice: &str, offline: bool) -> Option<&'static str> {
+    match (voice, offline) {
+        ("vi-VN-NamMinhNeural", true) => Some("bambu:vi_nam1_bac"),
+        ("vi-VN-NamMinhNeural", false) => Some("en-US-BrianMultilingualNeural"),
+        ("vi-VN-HoaiMyNeural", true) => Some("bambu:vi_nu2_bac"),
+        ("vi-VN-HoaiMyNeural", false) => Some("en-US-AvaMultilingualNeural"),
+        _ => None,
+    }
+}
+
 /// Đọc cả kịch bản: thử 1 lần gọi cho cả bài (ít bị máy chủ giới hạn nhất);
 /// lỗi liên tục thì đọc từng cảnh (đoạn ngắn) rồi ghép lại.
 pub async fn speak_scenes(
@@ -222,6 +236,12 @@ pub async fn speak_scenes(
             Err(_) => tracing::warn!("Đọc cả bài không được, chuyển sang đọc từng cảnh"),
         }
     }
+    // có giọng dự phòng thì không cần chờ lâu
+    let attempts = if fallback_voice(voice, false).is_some() {
+        2
+    } else {
+        8
+    };
     let mut parts = vec![];
     for (i, t) in texts.iter().enumerate() {
         if i > 0 {
@@ -229,7 +249,7 @@ pub async fn speak_scenes(
         }
         tracing::info!("Giọng đọc cảnh {}/{}", i + 1, texts.len());
         for part in chunks(t, 3000) {
-            parts.push(speak_retry(&part, voice, rate, pitch, 8).await?);
+            parts.push(speak_retry(&part, voice, rate, pitch, attempts).await?);
         }
     }
     Ok(join_parts(parts, &full))
@@ -469,6 +489,19 @@ mod tests {
         let c = chunks("Câu một. Câu hai! Câu ba?", 12);
         assert_eq!(c, vec!["Câu một.", "Câu hai!", "Câu ba?"]);
         assert_eq!(sec_ms_gec().len(), 81);
+    }
+
+    #[test]
+    fn vietnamese_voices_have_fallback() {
+        assert_eq!(
+            fallback_voice("vi-VN-NamMinhNeural", false),
+            Some("en-US-BrianMultilingualNeural")
+        );
+        assert_eq!(
+            fallback_voice("vi-VN-HoaiMyNeural", true),
+            Some("bambu:vi_nu2_bac")
+        );
+        assert_eq!(fallback_voice("en-US-BrianMultilingualNeural", true), None);
     }
 
     #[test]

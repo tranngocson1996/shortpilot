@@ -36,9 +36,9 @@ function actorsHtml(sc) {
     .join("");
 }
 const voiceLabel = (id) => (VOICES || []).find((v) => v[0] === id)?.[1] || id;
-// lọc giọng theo ngôn ngữ video (giọng ElevenLabs đọc được nhiều thứ tiếng)
+// lọc giọng theo ngôn ngữ video (giọng ElevenLabs và Edge Multilingual đọc được nhiều thứ tiếng)
 const voiceOptions = (sel, lang) => {
-  const list = (VOICES || [[sel, sel, "vi"]]).filter(([id, , loc]) => !lang || id === sel || loc === "multi" || (loc || "").toLowerCase().startsWith(lang));
+  const list = (VOICES || [[sel, sel, "vi"]]).filter(([id, , loc]) => !lang || id === sel || loc === "multi" || id.includes("Multilingual") || (loc || "").toLowerCase().startsWith(lang));
   return list.map(([id, l]) => `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
 };
 const EN_VOICE = "en-US-AndrewMultilingualNeural";
@@ -659,8 +659,8 @@ async function loadVoices() {
     // nam trước (IT hợp giọng nam), rồi nữ; ghi rõ nhà cung cấp
     vs.sort((a, b) => (a.gender === b.gender ? 0 : a.gender === "Male" ? -1 : 1) || a.provider.localeCompare(b.provider));
     VOICES = vs.map((v) => {
-      const name = v.name && (v.provider === "ElevenLabs" || v.provider === "Hệ thống") ? v.name : v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
-      const prov = { Edge: "Edge, miễn phí", Google: "Google", ElevenLabs: "ElevenLabs", "Hệ thống": "máy, không cần mạng" }[v.provider] || v.provider;
+      const name = v.name && ["ElevenLabs", "Hệ thống", "Bambu"].includes(v.provider) ? v.name : v.id.split("-").slice(2).join("-").replace(/Neural$/, "");
+      const prov = { Edge: "Edge, miễn phí", Google: "Google", ElevenLabs: "ElevenLabs", Bambu: "trên máy, tải 390 MB lần đầu", "Hệ thống": "máy, không cần mạng" }[v.provider] || v.provider;
       return [v.id, `${name} — ${v.gender === "Female" ? "nữ" : "nam"} (${prov})`, v.locale];
     });
     if (!VOICES.length) throw new Error("rỗng");

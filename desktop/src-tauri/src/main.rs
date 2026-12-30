@@ -429,6 +429,10 @@ async fn voices(st: State<'_, St>, locale: String) -> Result<Value, String> {
         .into_iter()
         .map(|v| json!({"id": v.id, "gender": v.gender, "locale": v.locale, "provider": "Edge"}))
         .collect();
+    // giọng Bambu chạy trên máy, không cần mạng (tự tải lần đầu dùng)
+    if locale.starts_with("vi") {
+        out.extend(shortpilot::bambu::voices().into_iter().map(|v| json!({"id": v.id, "gender": v.gender, "locale": v.locale, "provider": "Bambu", "name": v.name})));
+    }
     let key = eng.cfg.secrets.google_tts_key.trim().to_string();
     if !key.is_empty() {
         let lang = if locale.contains('-') {

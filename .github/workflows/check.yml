@@ -1,0 +1,36 @@
+# Biên dịch thử trên nhánh phụ (Windows + macOS): chạy test, đọc thử 1 câu bằng giọng Bambu. KHÔNG phát hành gì.
+name: Check branch
+
+on:
+  push:
+    branches: ["feat/**", "fix/**"]
+    paths: ["src/**", "desktop/**", "Cargo.toml", "Cargo.lock", ".github/workflows/check.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Biên dịch cả app
+        run: cargo build --locked --workspace
+      - name: Test
+        run: cargo test --locked --lib
+      - name: Đọc thử bằng giọng Bambu (tải mô hình, chạy ONNX)
+        shell: bash
+        run: |
+          mkdir -p ci-data && printf '[voice]\nvoice = "bambu:vi_nam1_bac"\n' > ci-data/config.toml
+          cargo run --locked --bin shortpilot -- --data-dir ci-data say "Xin chào, đây là giọng đọc chạy ngay trên máy." --out say.wav
+          test "$(wc -c < say.wav)" -gt 50000

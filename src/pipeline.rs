@@ -63,6 +63,9 @@ fn short_hash(parts: &[&str]) -> String {
         .collect()
 }
 
+/// Một đoạn đã đọc: (file âm thanh, độ dài, mốc câu, mốc từ)
+type VoicePart = (PathBuf, f64, Vec<Word>, Vec<Word>);
+
 impl Engine {
     pub fn llm(&self) -> &Llm {
         &self.llm
@@ -296,18 +299,34 @@ impl Engine {
         }
     }
 
+    /// Đọc cả video bằng 1 giọng: (hook, phần còn lại nếu có)
+    async fn voice_all(
+        &self,
+        work: &Path,
+        v: &crate::config::VoiceCfg,
+        texts: &[String],
+    ) -> Result<(VoicePart, Option<VoicePart>)> {
+        let hook = self.voice_part(work, v, &texts[..1]).await?;
+        let body = if texts.len() > 1 {
+            Some(self.voice_part(work, v, &texts[1..]).await?)
+        } else {
+            None
+        };
+        Ok((hook, body))
+    }
+
     /// Đọc 1 đoạn kịch bản (nhiều cảnh), có lưu cache theo nội dung + giọng. Trả về (file, độ dài, mốc câu)
     async fn voice_part(
         &self,
         work: &Path,
         v: &crate::config::VoiceCfg,
         texts: &[String],
-    ) -> Result<(PathBuf, f64, Vec<Word>)> {
+    ) -> Result<VoicePart> {
         let full = texts.join(" ");
         let key = short_hash(&[&v.voice, &v.rate, &v.pitch, &full]);
         let sj = work.join(format!("voice-{key}.json"));
-        // cache: {"ext": "mp3", "duration": 12.3, "sentences": [...]}
-        let cached: Option<(String, f64, Vec<Word>)> = std::fs::read_to_string(&sj)
+        // cache: {"ext": "mp3", "duration": 12.3, "sentences": [...], "words": [...] (chỉ giọng Bambu)}
+        let cached: Option<(String, f64, Vec<Word>, Vec<Word>)> = std::fs::read_to_string(&sj)
             .ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|v| {
@@ -315,13 +334,17 @@ impl Engine {
                     v["ext"].as_str()?.to_string(),
                     v["duration"].as_f64()?,
                     serde_json::from_value(v["sentences"].clone()).ok()?,
+                    serde_json::from_value(v["words"].clone()).unwrap_or_default(),
                 ))
             })
-            .filter(|(ext, _, _)| work.join(format!("voice-{key}.{ext}")).exists());
-        let (audio_path, audio_dur, sentences) = match cached {
-            Some((ext, d, ss)) => (work.join(format!("voice-{key}.{ext}")), d, ss),
+            .filter(|(ext, _, _, _)| work.join(format!("voice-{key}.{ext}")).exists());
+        let (audio_path, audio_dur, sentences, words) = match cached {
+            Some((ext, d, ss, ws)) => (work.join(format!("voice-{key}.{ext}")), d, ss, ws),
             None => {
-                let sp = if crate::google_tts::is_google_voice(&v.voice)
+                let bambu = crate::bambu::is_bambu_voice(&v.voice);
+                let sp = if bambu {
+                    crate::bambu::speak(&self.http, texts, &v.voice, &v.rate).await?
+                } else if crate::google_tts::is_google_voice(&v.voice)
                     || crate::eleven::is_eleven_voice(&v.voice)
                     || crate::systts::is_sys_voice(&v.voice)
                 {
@@ -337,6 +360,8 @@ impl Engine {
                 } else {
                     tts::speak_scenes(texts, &v.voice, &v.rate, &v.pitch).await?
                 };
+                // giọng Bambu biết độ dài từng vế nên mốc từ của nó sát hơn cách chia đều cả câu
+                let words = if bambu { sp.words } else { vec![] };
                 let sents = if sp.sentences.is_empty() {
                     tts::estimate_words(&full, sp.duration)
                 } else {
@@ -347,13 +372,13 @@ impl Engine {
                 std::fs::write(
                     &sj,
                     serde_json::to_string(
-                        &serde_json::json!({"ext": sp.ext, "duration": sp.duration, "sentences": sents}),
+                        &serde_json::json!({"ext": sp.ext, "duration": sp.duration, "sentences": sents, "words": words}),
                     )?,
                 )?;
-                (path, sp.duration, sents)
+                (path, sp.duration, sents, words)
             }
         };
-        Ok((audio_path, audio_dur, sentences))
+        Ok((audio_path, audio_dur, sentences, words))
     }
 
     /// Dựng 1 video từ kịch bản `sc` ra file `out_name` trong thư mục dự án.
@@ -388,7 +413,6 @@ impl Engine {
         if let Some(pv) = p.voice.as_ref().filter(|x| !x.trim().is_empty()) {
             vcfg.voice = pv.clone();
         }
-        let v = &vcfg;
 
         // 1. Giọng đọc: đọc cả kịch bản trong 1 lần gọi, rồi dùng mốc câu để cắt cảnh
         tracing::info!("Tạo giọng đọc ({} cảnh)", n);
@@ -398,18 +422,33 @@ impl Engine {
             .map(|x| with_period(&x.narration))
             .collect();
         // đọc hook riêng, phần sau riêng: các bản thử hook A/B/C dùng chung phần sau đã lưu
-        let (hp, hd, hs) = self.voice_part(&work, v, &texts[..1]).await?;
+        let mut read = self.voice_all(&work, &vcfg, &texts).await;
+        let failed = read.as_ref().err().map(|e| format!("{e:#}"));
+        if let (Some(e), Some(fb)) = (
+            failed,
+            tts::fallback_voice(&vcfg.voice, crate::bambu::installed()),
+        ) {
+            // đổi giọng cho cả video, không để nửa video giọng này nửa giọng kia
+            tracing::warn!(
+                "Giọng {} đang bị máy chủ Microsoft ngắt ({e}). Đọc cả video bằng giọng dự phòng {fb}",
+                vcfg.voice
+            );
+            vcfg.voice = fb.into();
+            read = self.voice_all(&work, &vcfg, &texts).await;
+        }
+        let ((hp, hd, hs, mut words), body) = read?;
         let mut voice_parts = vec![hp];
         let mut sentences = hs;
         let mut audio_dur = hd;
-        if n > 1 {
-            let (bp, bd, bs) = self.voice_part(&work, v, &texts[1..]).await?;
+        if let Some((bp, bd, bs, bw)) = body {
             voice_parts.push(bp);
-            sentences.extend(bs.into_iter().map(|w| Word {
+            let shift = |w: Word| Word {
                 text: w.text,
                 start: w.start + hd,
                 end: w.end + hd,
-            }));
+            };
+            sentences.extend(bs.into_iter().map(shift));
+            words.extend(bw.into_iter().map(shift));
             audio_dur += bd;
         }
         let starts = scene_starts(&texts, &sentences, audio_dur);
@@ -421,10 +460,12 @@ impl Engine {
         }
         cuts.push((audio_dur + TAIL).max(cuts.last().unwrap() + 1.0));
         let durs: Vec<f64> = cuts.windows(2).map(|w| w[1] - w[0]).collect();
-        let words: Vec<Word> = sentences
-            .iter()
-            .flat_map(|s| tts::spread(&s.text, s.start, s.end))
-            .collect();
+        if words.is_empty() {
+            words = sentences
+                .iter()
+                .flat_map(|s| tts::spread(&s.text, s.start, s.end))
+                .collect();
+        }
         let total: f64 = durs.iter().sum();
 
         // 2. Media nền từ Pexels cho cảnh hook / stock
