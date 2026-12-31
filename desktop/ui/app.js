@@ -788,21 +788,32 @@ let cfgTimer = null;
 function saveCfg() {
   clearTimeout(cfgTimer);
   cfgTimer = setTimeout(async () => {
-    await call("save_settings", { config: CFG });
-    updateSideNote();
+    const bar = $("#save-err");
+    try {
+      await invoke("save_settings", { config: CFG });
+      if (bar) bar.remove();
+      updateSideNote();
+    } catch (e) {
+      // lỗi lưu phải thấy rõ: không lưu được thì mở lại Cài đặt sẽ quay về giá trị cũ
+      const html = `<div id="save-err" class="card" style="border-color:var(--danger);color:var(--danger)">⚠ Chưa lưu được cài đặt: ${esc(String(e))}</div>`;
+      if (bar) bar.outerHTML = html;
+      else $("#settings")?.insertAdjacentHTML("afterbegin", html);
+      toast("Lỗi lưu cài đặt: " + e);
+    }
   }, 400);
 }
 
 function field(label, path, type = "text", opts = {}) {
   const v = getPath(CFG, path);
   let input;
-  if (type === "checkbox") input = `<input type="checkbox" data-p="${path}" ${v ? "checked" : ""}>`;
+  const fid = "f-" + path.replace(/\W/g, "-");
+  if (type === "checkbox") input = `<label class="switch"><input type="checkbox" id="${fid}" data-p="${path}" ${v ? "checked" : ""}><span class="knob" aria-hidden="true"></span><span class="sw-txt">${v ? "Bật" : "Tắt"}</span></label>`;
   else if (type === "select") input = `<select data-p="${path}">${opts.options.map(([val, l]) => `<option value="${esc(val)}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   else if (type === "textarea") input = `<textarea class="prose" rows="2" data-p="${path}">${esc(v)}</textarea>`;
   else if (type === "color") input = `<input type="color" data-p="${path}" value="${esc(v)}">`;
   else if (type === "range") input = `<div class="row"><input type="range" data-p="${path}" min="${opts.min}" max="${opts.max}" step="${opts.step}" value="${v}" style="flex:1"><span class="small muted" data-show="${path}">${opts.fmt ? opts.fmt(v) : v}</span></div>`;
   else input = `<input type="${type}" data-p="${path}" value="${esc(v)}" placeholder="${esc(opts.placeholder || "")}" ${type === "number" ? `min="${opts.min ?? ""}" max="${opts.max ?? ""}"` : ""}>`;
-  return `<div class="field"><label>${label}</label><div>${input}${opts.after || ""}</div>${opts.help ? `<div class="help">${opts.help}</div>` : ""}</div>`;
+  return `<div class="field"><label ${type === "checkbox" ? `for="${fid}" class="clickable"` : ""}>${label}</label><div>${input}${opts.after || ""}</div>${opts.help ? `<div class="help">${opts.help}</div>` : ""}</div>`;
 }
 
 const PRESETS = [
@@ -900,7 +911,7 @@ async function renderSettings() {
       ${field("Ngôn ngữ video", "autopilot.language", "select", { options: [["vi", "Tiếng Việt (giọng nam NamMinh)"], ["en", "English (giọng nam Mỹ Andrew)"]] })}
       ${field("Thể loại cho tin công nghệ", "autopilot.news_template", "select", { options: TEMPLATES.filter((t) => t.ready && t.id !== "repo_review").map((t) => [t.id, t.group + " · " + t.name]), help: "Repo GitHub luôn làm dạng Review repo" })}
       ${field("Ưu tiên chủ đề", "autopilot.hint", "text", { placeholder: "Ví dụ: AI, bảo mật, công cụ cho dev" })}
-      <div class="field"><label>Mở app khi bật máy</label><div><input type="checkbox" id="autostart"></div></div>
+      <div class="field"><label for="autostart" class="clickable">Mở app khi bật máy</label><div><label class="switch"><input type="checkbox" id="autostart"><span class="knob" aria-hidden="true"></span></label></div></div>
     </div>
     ${channelsHtml()}
     <h2>Công cụ</h2><div class="card">
@@ -1125,6 +1136,7 @@ function bindSettings() {
       else if (el.type === "number" || el.type === "range") v = +v;
       else if (["video.target_seconds", "publish.jitter_minutes", "publish.per_day", "publish.min_gap_minutes"].includes(el.dataset.p)) v = +v;
       setPath(CFG, el.dataset.p, v);
+      if (el.type === "checkbox") { const t = el.parentElement.querySelector(".sw-txt"); if (t) t.textContent = v ? "Bật" : "Tắt"; }
       const show = $(`[data-show="${el.dataset.p}"]`);
       if (show) show.textContent = /volume$/.test(el.dataset.p) ? Math.round(v * 100) + "%" : v;
       saveCfg();
