@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 const PAGE: &str = include_str!("toon/toon.html");
 const REPO_PAGE: &str = include_str!("repo/repo.html");
 const DEMO_PAGE: &str = include_str!("demo/demo.html");
+const LIST_PAGE: &str = include_str!("list/list.html");
 const THREE_MODULE: &str = include_str!("toon/three.module.min.js");
 const THREE_CORE: &str = include_str!("toon/three.core.min.js");
 
@@ -121,11 +122,18 @@ async fn handle(mut sock: tokio::net::TcpStream, st: Arc<Mutex<State>>) -> Resul
             "text/html; charset=utf-8",
             DEMO_PAGE.as_bytes().to_vec(),
         ),
-        // chỉ nhận readme-<số>.png (không cho đọc file khác)
+        ("GET", "/list.html") => (
+            "200 OK",
+            "text/html; charset=utf-8",
+            LIST_PAGE.as_bytes().to_vec(),
+        ),
+        // chỉ nhận readme-<số>.png / og-<số>.png (không cho đọc file khác)
         ("GET", p)
-            if p.strip_prefix("/file/readme-")
-                .and_then(|x| x.strip_suffix(".png"))
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) =>
+            if ["/file/readme-", "/file/og-"].iter().any(|pre| {
+                p.strip_prefix(pre)
+                    .and_then(|x| x.strip_suffix(".png"))
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            }) =>
         {
             let p = st.lock().unwrap().dir.join(p.trim_start_matches("/file/"));
             ("200 OK", "image/png", std::fs::read(p).unwrap_or_default())

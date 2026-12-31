@@ -12,7 +12,8 @@ async fn main() -> anyhow::Result<()> {
     }
     let settings = json!({"config": cfg, "data_dir": "/tmp", "templates": shortpilot::script::templates(), "ffmpeg": "/usr/bin/ffmpeg",
         "scene_kinds": shortpilot::script::SCENE_KINDS, "start": null, "best_voice": {"vi": "vi-VN-NamMinhNeural", "en": "en-US-AndrewMultilingualNeural"}});
-    let stub = format!(r#"<script>
+    let stub = format!(
+        r#"<script>
 window.__disk = {s};
 window.__saved = [];
 window.__TAURI__ = {{ core: {{ convertFileSrc: (p) => p, invoke: async (cmd, args) => {{
@@ -29,12 +30,21 @@ window.__TAURI__ = {{ core: {{ convertFileSrc: (p) => p, invoke: async (cmd, arg
   }} }} }},
   opener: {{ openUrl() {{}}, openPath() {{}}, revealItemInDir() {{}} }}, dialog: {{ open: async () => null }},
   app: {{ getVersion: async () => "0.0.0" }}, updater: {{ check: async () => null }}, process: {{ relaunch() {{}} }} }};
-</script>"#, s = settings);
-    let html = std::fs::read_to_string("desktop/ui/index.html")?.replace(r#"<script src="app.js"></script>"#, &format!("{stub}<script src=\"app.js\"></script>"));
+</script>"#,
+        s = settings
+    );
+    let html = std::fs::read_to_string("desktop/ui/index.html")?.replace(
+        r#"<script src="app.js"></script>"#,
+        &format!("{stub}<script src=\"app.js\"></script>"),
+    );
     std::fs::write(work.join("index.html"), html)?;
     let bin = shortpilot::toon::find_browser("").expect("không có Chrome/Edge");
     let mut b = shortpilot::cdp::Browser::launch(&bin, &work).await?;
-    b.call("Page.navigate", json!({"url": format!("file://{}", work.join("index.html").display())})).await?;
+    b.call(
+        "Page.navigate",
+        json!({"url": format!("file://{}", work.join("index.html").display())}),
+    )
+    .await?;
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     let js = r#"(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,9 +67,23 @@ window.__TAURI__ = {{ core: {{ convertFileSrc: (p) => p, invoke: async (cmd, arg
     b.close().await;
     let mut bad = 0;
     for x in r["out"].as_array().unwrap_or(&vec![]) {
-        let ok = x["before"] != x["after"] && (x["cfg"].is_null() || x["cfg"] == x["after"]) && (x["saved"].is_null() || x["saved"] == x["after"]) && x["reopen"] == x["after"];
-        if !ok { bad += 1; }
-        println!("{} {:<38} trước={} sau={} CFG={} lưu={} mở lại={}", if ok { "✅" } else { "❌" }, x["sel"].as_str().unwrap_or(""), x["before"], x["after"], x["cfg"], x["saved"], x["reopen"]);
+        let ok = x["before"] != x["after"]
+            && (x["cfg"].is_null() || x["cfg"] == x["after"])
+            && (x["saved"].is_null() || x["saved"] == x["after"])
+            && x["reopen"] == x["after"];
+        if !ok {
+            bad += 1;
+        }
+        println!(
+            "{} {:<38} trước={} sau={} CFG={} lưu={} mở lại={}",
+            if ok { "✅" } else { "❌" },
+            x["sel"].as_str().unwrap_or(""),
+            x["before"],
+            x["after"],
+            x["cfg"],
+            x["saved"],
+            x["reopen"]
+        );
     }
     println!("số lần lưu: {}", r["nsaved"]);
     if let Some(last) = r.get("last").filter(|v| !v.is_null()) {

@@ -109,6 +109,9 @@ impl Engine {
             bail!("Chưa nhập chủ đề");
         }
         script::template(template)?;
+        if template == crate::listicle::TEMPLATE {
+            return self.new_repo_list(topic, seconds, voice, language).await;
+        }
         let mut p = Project::new(topic, template, seconds);
         let lang = if language == "en" { "en" } else { "vi" };
         p.language = lang.to_string();
@@ -185,6 +188,9 @@ impl Engine {
     /// Viết lại kịch bản theo góp ý
     pub async fn rewrite(&self, id: &str, note: &str) -> Result<Project> {
         let mut p = Project::load(&self.data_dir, id)?;
+        if p.template == crate::listicle::TEMPLATE {
+            return self.rewrite_repo_list(id, note).await;
+        }
         let old = p.script.clone().unwrap_or_default();
         tracing::info!("Đang viết lại kịch bản: {}", p.topic);
         let topic_ai = std::fs::read_to_string(p.dir(&self.data_dir).join("topic_ai.txt"))
@@ -635,11 +641,17 @@ impl Engine {
             channel: self.cfg.channel.name.clone(),
             paper: script::template(&p.template)
                 .map(|t| t.theme == "paper")
-                .unwrap_or(false),
+                .unwrap_or(false)
+                || self.cfg.video.theme == "light",
         };
         let look = if look.paper {
             Look {
-                accent: "#7c3aed".into(),
+                // nền sáng kiểu biên tập: đỏ đô; người que: tím
+                accent: if self.cfg.video.theme == "light" {
+                    "#a8323e".into()
+                } else {
+                    "#7c3aed".into()
+                },
                 ..look
             }
         } else {
@@ -665,6 +677,13 @@ impl Engine {
         // công cụ AI mới: mọi cảnh dựng bằng trang demo.html cho cùng một kiểu nền sáng
         let tool_style = p.template == "ai_tool";
         let mut demo_scenes: Vec<serde_json::Value> = vec![];
+        // dạng biên tập (Top N repo) + cảnh kiểu Manim: dựng bằng trang list.html
+        let mut list_scenes: Vec<serde_json::Value> = vec![];
+        let list_repos: Vec<crate::listicle::ListRepo> =
+            std::fs::read_to_string(dir.join("list.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
         let (mut use_no, mut seen_card, mut card_no) = (0, false, 0usize);
         for (i, scn) in sc.scenes.iter().enumerate() {
             tracing::info!("Dựng cảnh {}/{n} ({})", i + 1, scn.kind);
@@ -678,6 +697,50 @@ impl Engine {
             }
             if scn.kind == "outro" {
                 events.push((start + 0.15, Sfx::Ding));
+            }
+            if is_list_kind(&scn.kind) {
+                let n = list_repos
+                    .iter()
+                    .position(|r| r.full == scn.focus)
+                    .map(|k| k as i64)
+                    .unwrap_or(-1);
+                let enter =
+                    scn.kind == "list_item" && (i == 0 || sc.scenes[i - 1].focus != scn.focus);
+                let pops = |events: &mut Vec<(f64, Sfx)>, first: f64, gap: f64, count: usize| {
+                    for k in 0..count {
+                        events.push((start + first + k as f64 * gap, Sfx::Pop));
+                    }
+                };
+                match (scn.kind.as_str(), scn.setting.as_str()) {
+                    ("list_intro", _) => pops(&mut events, 0.45, 0.12, list_repos.len()),
+                    ("list_outro", _) => pops(&mut events, 0.35, 0.11, list_repos.len()),
+                    ("list_item", "check") => pops(&mut events, 0.35, 0.32, scn.items.len().min(4)),
+                    ("list_item", "terminal" | "code") => events.push((start + 0.45, Sfx::Click)),
+                    ("list_item", "card" | "stars") => pops(&mut events, 0.15, 0.0, 1),
+                    ("morph", _) => pops(
+                        &mut events,
+                        0.5,
+                        (d - 0.6).max(0.9) / scn.items.len().max(1) as f64,
+                        scn.items.len().min(4),
+                    ),
+                    _ => {}
+                }
+                let ext = match scn.lang.as_str() {
+                    "javascript" | "js" => "js",
+                    "typescript" | "ts" | "tsx" | "jsx" => "tsx",
+                    "python" | "py" => "py",
+                    "rust" | "rs" => "rs",
+                    "go" => "go",
+                    "html" => "html",
+                    _ => "txt",
+                };
+                list_scenes.push(serde_json::json!({
+                    "idx": i, "kind": scn.kind, "frames": ((d + extra) * FPS as f64).ceil() as u64, "dur": d + extra,
+                    "n": n, "enter": enter, "widget": scn.setting, "widget_arg": scn.setting, "text": scn.text, "items": scn.items,
+                    "code": scn.code, "tag": scn.keywords, "file": format!("example.{ext}"),
+                }));
+                seg_files.push(seg);
+                continue;
             }
             if scn.kind == "demo"
                 || (tool_style
@@ -780,6 +843,35 @@ impl Engine {
             .await?;
             seg_files.push(seg);
         }
+        if !list_scenes.is_empty() {
+            let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
+                "Dạng này dựng bằng trình duyệt Chrome hoặc Edge (Windows có sẵn Edge). Cài Chrome/Edge hoặc chọn đường dẫn trong Cài đặt",
+            )?;
+            for r in &list_repos {
+                if !r.og.is_empty() {
+                    let _ = std::fs::copy(dir.join(&r.og), work.join(&r.og));
+                }
+            }
+            let tpl_light = script::template(&p.template)
+                .map(|t| t.theme == "light")
+                .unwrap_or(false);
+            let theme = match self.cfg.video.theme.as_str() {
+                "light" => "light",
+                "dark" => "dark",
+                _ if tpl_light => "light",
+                _ => "dark",
+            };
+            let spec = serde_json::json!({
+                "page": "list.html", "fps": FPS, "lang": p.language, "handle": look.handle, "theme": theme,
+                "accent": if theme == "dark" { serde_json::json!(look.accent) } else { serde_json::Value::Null },
+                "repos": crate::listicle::spec_repos(&list_repos), "scenes": list_scenes,
+            });
+            crate::toon::render_frames(&browser, &spec, &work).await?;
+            for ls in &list_scenes {
+                let i = ls["idx"].as_u64().unwrap_or(0) as usize;
+                crate::toon::encode_scene(&ff, &work, i, &seg_files[i]).await?;
+            }
+        }
         if !demo_scenes.is_empty() {
             let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
                 "Cảnh demo cần trình duyệt Chrome hoặc Edge (Windows có sẵn Edge). Cài Chrome/Edge hoặc chọn đường dẫn trong Cài đặt",
@@ -823,7 +915,12 @@ impl Engine {
                     .collect();
                 readme = serde_json::json!({"tiles": urls, "tile_h": crate::repo::README_TILE, "w": crate::repo::README_W, "h": h, "images": images});
             }
-            let spec = serde_json::json!({"page": "repo.html", "fps": FPS, "lang": p.language, "handle": look.handle, "repo": info, "readme": readme, "scenes": repo_scenes});
+            let theme = if self.cfg.video.theme == "light" {
+                "light"
+            } else {
+                "dark"
+            };
+            let spec = serde_json::json!({"page": "repo.html", "fps": FPS, "lang": p.language, "handle": look.handle, "theme": theme, "repo": info, "readme": readme, "scenes": repo_scenes});
             crate::toon::render_frames(&browser, &spec, &work).await?;
             for rs in &repo_scenes {
                 let i = rs["idx"].as_u64().unwrap_or(0) as usize;
@@ -844,7 +941,14 @@ impl Engine {
         // ghép các cảnh bằng hiệu ứng chuyển cảnh
         tracing::info!("Ghép chuyển cảnh");
         let joined = work.join("joined.mp4");
-        ff.run(&join_args(&seg_files, &cuts, &joined)).await?;
+        // dạng biên tập: chuyển cảnh mờ dần (khung tiêu đề, bộ đếm đứng yên), không trượt
+        let soft: Vec<bool> = (0..sc.scenes.len())
+            .map(|i| {
+                i > 0 && is_list_kind(&sc.scenes[i].kind) && is_list_kind(&sc.scenes[i - 1].kind)
+            })
+            .collect();
+        ff.run(&join_args(&seg_files, &cuts, &joined, &soft))
+            .await?;
 
         // 4. Giọng đọc → wav đúng độ dài video
         let voice = work.join("voice.wav");
@@ -877,8 +981,15 @@ impl Engine {
         // 5. Phụ đề karaoke
         tracing::info!("Vẽ phụ đề ({} từ)", words.len());
         let breaks: Vec<f64> = sentences.iter().map(|x| x.start).collect();
+        // dạng tiêu đề to (Top N repo): tiêu đề chính là phụ đề, không chạy chữ karaoke
+        let subs_on = match self.cfg.video.subtitles.as_str() {
+            "on" => true,
+            "off" => false,
+            _ => p.template != crate::listicle::TEMPLATE,
+        };
+        let no_words: Vec<Word> = vec![];
         let subs = scene::subtitle_frames(
-            &words,
+            if subs_on { &words } else { &no_words },
             total,
             self.cfg.video.sub_words,
             &look.highlight,
@@ -1189,8 +1300,16 @@ const TRANSITIONS: [&str; 6] = [
     "slideup",
 ];
 
+/// Cảnh dựng bằng trang list.html (dạng biên tập + kiểu Manim)
+fn is_list_kind(k: &str) -> bool {
+    matches!(
+        k,
+        "list_intro" | "list_item" | "list_outro" | "graph" | "morph"
+    )
+}
+
 /// Ghép các đoạn cảnh bằng xfade. Cảnh i bắt đầu đúng lúc cuts[i] (đoạn trước dài thêm XF để chồng).
-fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path) -> Vec<String> {
+fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path, soft: &[bool]) -> Vec<String> {
     let mut a: Vec<String> = vec![];
     for sg in segs {
         a.extend([s("-i"), sg.to_string_lossy().to_string()]);
@@ -1209,7 +1328,11 @@ fn join_args(segs: &[PathBuf], cuts: &[f64], out: &Path) -> Vec<String> {
         };
         fc += &format!(
             "{prev}[{i}:v]xfade=transition={}:duration={XF}:offset={:.3}{label};",
-            TRANSITIONS[(i - 1) % TRANSITIONS.len()],
+            if soft.get(i).copied().unwrap_or(false) {
+                "fade"
+            } else {
+                TRANSITIONS[(i - 1) % TRANSITIONS.len()]
+            },
             cuts[i]
         );
         prev = label;

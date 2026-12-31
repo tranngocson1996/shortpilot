@@ -297,6 +297,10 @@ pub struct VideoCfg {
     pub progress_bar: bool,
     /// Đăng YouTube bằng bản 2K (1440×2560): YouTube nén bằng VP9 cho video ≥1440p nên xem nét hơn hẳn
     pub youtube_2k: bool,
+    /// Giao diện: "auto" (mỗi thể loại một kiểu) | "light" (nền kem kiểu biên tập) | "dark" (nền tối)
+    pub theme: String,
+    /// Phụ đề chạy theo lời đọc: "auto" (tắt ở dạng tiêu đề to như Top N repo) | "on" | "off"
+    pub subtitles: String,
 }
 
 impl Default for VideoCfg {
@@ -316,6 +320,8 @@ impl Default for VideoCfg {
             sfx_volume: 0.6,
             progress_bar: true,
             youtube_2k: true,
+            theme: "auto".into(),
+            subtitles: "auto".into(),
         }
     }
 }

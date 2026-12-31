@@ -74,7 +74,8 @@ pub struct Scene {
     pub actors: Vec<Actor>,
     /// Bối cảnh 3D (cảnh "toon"): office | home | street | classroom | server_room | space | park | stage | globe
     /// Cảnh "demo": kiểu màn hình form | list | chat | terminal (AI trả về dưới tên "demo_screen")
-    #[serde(default, alias = "demo_screen")]
+    /// Cảnh "graph": kiểu đường up | down | exp | log | wave | peak (AI trả về dưới tên "curve")
+    #[serde(default, alias = "demo_screen", alias = "curve")]
     pub setting: String,
     /// Kiểu camera 3D: dolly | orbit | pan | close | wide
     #[serde(default)]
@@ -117,10 +118,13 @@ pub struct Actor {
     pub say: String,
 }
 
+/// Kiểu đường của cảnh "graph" (kiểu Manim: đồ thị tự vẽ ra)
+pub const CURVES: [&str; 6] = ["up", "down", "exp", "log", "wave", "peak"];
+
 /// Kiểu màn hình của cảnh "demo"
 pub const SCREENS: [&str; 4] = ["form", "list", "chat", "terminal"];
 
-pub const SCENE_KINDS: [&str; 15] = [
+pub const SCENE_KINDS: [&str; 20] = [
     "hook",
     "bullets",
     "diagram",
@@ -136,6 +140,11 @@ pub const SCENE_KINDS: [&str; 15] = [
     "demo",
     "ask",
     "outro",
+    "graph",
+    "morph",
+    "list_intro",
+    "list_item",
+    "list_outro",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,6 +167,14 @@ pub struct Template {
 
 /// Mô tả từng loại cảnh cho AI (chỉ gửi các loại thể loại dùng, để model nhỏ đỡ rối)
 const KIND_DOC: &[(&str, &str)] = &[
+    (
+        "graph",
+        r#""graph": đồ thị tự vẽ ra (kiểu kênh 3Blue1Brown), dùng khi nói về tăng/giảm, xu hướng, so sánh theo thời gian. text = tiêu đề ≤ 7 từ. items = [nhãn trục ngang, nhãn trục dọc, công thức hoặc con số nổi bật (tuỳ chọn)]. curve = kiểu đường: up (tăng đều) | down (giảm) | exp (tăng vọt) | log (tăng nhanh rồi chững) | wave (lên xuống) | peak (lên đỉnh rồi giảm). Tối đa 1 cảnh graph mỗi video."#,
+    ),
+    (
+        "morph",
+        r#""morph": hình biến thành hình (kiểu 3Blue1Brown), dùng khi giải thích một thứ biến đổi qua các bước (code → container → app). text = tiêu đề ≤ 7 từ. items = 2–4 nhãn ngắn ≤ 3 từ cho từng bước biến đổi. Tối đa 1 cảnh morph mỗi video."#,
+    ),
     (
         "hook",
         r#""hook": cảnh mở đầu. text = câu tiêu đề gây tò mò, tối đa 8 từ. icons = [logo/biểu tượng chính của chủ đề]."#,
@@ -218,9 +235,12 @@ const KIND_DOC: &[(&str, &str)] = &[
 ];
 
 const K_IT: &[&str] = &[
-    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "outro",
+    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "graph", "morph", "outro",
 ];
-const K_NEWS: &[&str] = &["hook", "bullets", "diagram", "compare", "stock", "outro"];
+const K_NEWS: &[&str] = &[
+    "hook", "bullets", "diagram", "compare", "stock", "graph", "outro",
+];
+const K_LIST: &[&str] = &["list_intro", "list_item", "list_outro"];
 const K_STICK: &[&str] = &["stick", "diagram", "code", "outro"];
 const K_TOON: &[&str] = &["toon", "diagram", "compare", "outro"];
 const K_REPO: &[&str] = &[
@@ -325,6 +345,17 @@ pub fn templates() -> Vec<Template> {
             theme: "light",
             kinds: K_TOOL,
             guide: include_str!("prompts/ai_tool.md"),
+        },
+        Template {
+            id: "repo_list",
+            group: "IT",
+            name: "Top N repo GitHub",
+            description: "Kiểu video viral \"7 repo GitHub…\": lưới logo mở đầu, bộ đếm 01/N, mỗi repo có thẻ repo, số sao đếm tăng, lệnh cài tự gõ, hợp với ai; cuối là bảng tổng hợp để người xem lưu lại. Nhập chủ đề (vd: 5 repo AI agent miễn phí) hoặc dán nhiều link repo",
+            ready: true,
+            voice: MALE,
+            theme: "light",
+            kinds: K_LIST,
+            guide: "",
         },
         Template {
             id: "aff_review",
@@ -445,6 +476,9 @@ fn schema(kinds: &[&str]) -> Value {
             json!({"type": "string", "enum": screens}),
         );
         props.insert("focus".into(), s.clone());
+    }
+    if has("graph") {
+        props.insert("curve".into(), json!({"type": "string", "enum": CURVES}));
     }
     if has("readme") || has("repo_intro") {
         props.insert("focus".into(), s.clone());
@@ -922,7 +956,16 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
         // dấu "|" (tiêu đề 2 màu) chỉ các cảnh review repo hiểu, cảnh khác sẽ in nguyên ra màn hình
         if !matches!(
             sc.kind.as_str(),
-            "repo_intro" | "readme" | "usecase" | "demo" | "outro"
+            "repo_intro"
+                | "readme"
+                | "usecase"
+                | "demo"
+                | "outro"
+                | "list_intro"
+                | "list_item"
+                | "list_outro"
+                | "graph"
+                | "morph"
         ) {
             if let Some((a, _)) = sc.text.split_once('|') {
                 sc.text = a.trim().to_string();
@@ -948,6 +991,16 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             if !screen_fits(&sc.setting, &sc.items) {
                 sc.setting = "list".into();
             }
+        }
+        if sc.kind == "graph" && !CURVES.contains(&sc.setting.as_str()) {
+            sc.setting = "up".into();
+        }
+        if sc.kind == "morph" && sc.items.len() < 2 {
+            sc.kind = if sc.items.is_empty() {
+                "stock".into()
+            } else {
+                "bullets".into()
+            };
         }
         if sc.kind == "toon" && !SETTINGS.contains(&sc.setting.as_str()) {
             sc.setting = "park".into();

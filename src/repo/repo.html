@@ -28,6 +28,10 @@ const FONT = `"Be Vietnam Pro", "SF Pro Display", "Segoe UI", "Helvetica Neue", 
 const MONO = `"JetBrains Mono", Menlo, Consolas, monospace`;
 const TONES = { red: '#ff6b57', blue: '#4f9dff', green: '#3ddc84', orange: '#ffb020', purple: '#b18cff', yellow: '#ffd54a' };
 const tone = (t) => TONES[t] || TONES.blue;
+// giao diện sáng (Cài đặt → Video → Giao diện): nền kem, chữ đậm; khung README vốn sáng giữ nguyên
+const LIGHT = spec.theme === 'light';
+const P = (dark, light) => (LIGHT ? light : dark);
+if (LIGHT) Object.assign(TONES, { red: '#c8372d', blue: '#1f5eff', green: '#13915a', orange: '#c76a00', purple: '#7b3fe4', yellow: '#a8323e' });
 
 const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -58,15 +62,15 @@ function drawReadme(left, top, vw, vh, x, y, w, h) {
 let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
 const dots = Array.from({ length: 70 }, () => ({ x: rnd() * W, y: rnd() * H, r: 1 + rnd() * 2.2, v: 4 + rnd() * 10, p: rnd() * 6 }));
 function background(t) {
-  g.fillStyle = '#060a14'; g.fillRect(0, 0, W, H);
-  for (const [x, y, r, c] of [[200, 520, 620, 'rgba(56,104,255,0.16)'], [900, 1350, 700, 'rgba(140,80,255,0.12)'], [540, 1900, 600, 'rgba(0,180,255,0.08)']]) {
+  g.fillStyle = P('#060a14', '#f1ede6'); g.fillRect(0, 0, W, H);
+  for (const [x, y, r, c] of [[200, 520, 620, P('rgba(56,104,255,0.16)', 'rgba(255,255,255,0.55)')], [900, 1350, 700, P('rgba(140,80,255,0.12)', 'rgba(255,255,255,0.35)')], [540, 1900, 600, P('rgba(0,180,255,0.08)', 'rgba(255,255,255,0)')]]) {
     const gr = g.createRadialGradient(x, y + Math.sin(t * 0.3) * 30, 0, x, y, r); gr.addColorStop(0, c); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
   }
   for (const d of dots) {
     const y = (d.y - t * d.v + H * 10) % H;
     g.globalAlpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.5 + d.p));
-    g.fillStyle = '#9fc3ff'; g.beginPath(); g.arc(d.x, y, d.r, 0, Math.PI * 2); g.fill();
+    g.fillStyle = P('#9fc3ff', '#cbbfae'); g.beginPath(); g.arc(d.x, y, d.r, 0, Math.PI * 2); g.fill();
   }
   g.globalAlpha = 1;
 }
@@ -89,7 +93,7 @@ function title(text, x, y, size, color, t, delay = 0, align = 'left', maxH = 460
   while (fs > 40 && rows() * fs * 1.14 > maxH) { fs -= 2; g.font = `900 ${fs}px ${FONT}`; }
   parts.forEach((p, i) => {
     for (const line of wrap(p.trim(), maxW)) {
-      g.fillStyle = i === 0 ? '#ffffff' : color;
+      g.fillStyle = i === 0 ? P('#ffffff', '#1c1a17') : color;
       g.fillText(line, align === 'center' ? W / 2 : x, y + fs); y += fs * 1.14;
     }
   });
@@ -114,8 +118,8 @@ function chips(items, x0, y0, color, t, start = 0.6, gap = 0.25, cols = 0) {
     if (!cols && x + w > W - x0) { x = x0; y += hgt + 16; }
     if (cols) { x = x0 + (i % cols) * (w + 20); y = y0 + Math.floor(i / cols) * (hgt + 18); }
     g.save(); g.translate(x + w / 2, y + hgt / 2); g.scale(k, k); g.translate(-(x + w / 2), -(y + hgt / 2));
-    rr(x, y, w, hgt, 18); g.fillStyle = 'rgba(255,255,255,0.05)'; g.fill(); g.lineWidth = 3; g.strokeStyle = color; g.stroke();
-    g.fillStyle = '#ffffff'; g.textAlign = cols ? 'left' : 'center'; g.textBaseline = 'middle';
+    rr(x, y, w, hgt, 18); g.fillStyle = P('rgba(255,255,255,0.05)', '#ffffff'); g.fill(); g.lineWidth = 3; g.strokeStyle = color; g.stroke();
+    g.fillStyle = P('#ffffff', '#1c1a17'); g.textAlign = cols ? 'left' : 'center'; g.textBaseline = 'middle';
     g.fillText(it, cols ? x + 26 : x + w / 2, y + hgt / 2 + 2); g.restore();
     if (!cols) x += w + 16;
   });
@@ -148,7 +152,7 @@ function photo(sd, x, y, w, h, t, delay = 0.2) {
   const [px, py, pw, ph] = p; const z = 1.02 + 0.08 * clamp(t / Math.max(sd.dur, 1), 0, 1);
   const s = Math.min(pw / w, ph / h) / z, cw = w * s, ch = h * s;
   g.save(); g.globalAlpha = k; g.translate(0, (1 - k) * 30);
-  g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 36; rr(x, y, w, h, 24); g.fillStyle = '#0d1424'; g.fill(); g.shadowBlur = 0;
+  g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 36; rr(x, y, w, h, 24); g.fillStyle = P('#0d1424', '#ffffff'); g.fill(); g.shadowBlur = 0;
   g.save(); rr(x, y, w, h, 24); g.clip(); drawReadme(px + (pw - cw) / 2, py + (ph - ch) / 2, cw, ch, x, y, w, h); g.restore();
   g.font = `600 24px ${FONT}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
   const cap = spec.lang === 'en' ? 'Image: repo README' : 'Ảnh: README của repo'; const tw = g.measureText(cap).width;
@@ -164,10 +168,10 @@ function browser(sd, t) {
   g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 40; rr(x, y, w, h, 22); g.fillStyle = '#ffffff'; g.fill(); g.shadowBlur = 0;
   g.save(); rr(x, y, w, h, 22); g.clip();
   // thanh địa chỉ
-  g.fillStyle = '#1b2130'; g.fillRect(x, y, w, bar);
+  g.fillStyle = P('#1b2130', '#ebe6dd'); g.fillRect(x, y, w, bar);
   ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(x + 34 + i * 30, y + bar / 2, 9, 0, Math.PI * 2); g.fill(); });
-  rr(x + 140, y + 12, w - 170, bar - 24, 20); g.fillStyle = '#0f1420'; g.fill();
-  g.fillStyle = '#c9d4e5'; g.font = `600 27px ${FONT}`; g.textBaseline = 'middle'; g.textAlign = 'left';
+  rr(x + 140, y + 12, w - 170, bar - 24, 20); g.fillStyle = P('#0f1420', '#f6f3ee'); g.fill();
+  g.fillStyle = P('#c9d4e5', '#6f6a62'); g.font = `600 27px ${FONT}`; g.textBaseline = 'middle'; g.textAlign = 'left';
   const name = (spec.repo && spec.repo.full_name) || '';
   g.fillText(`🔒 github.com · ${name.split('/').pop()} / README`, x + 166, y + bar / 2 + 1);
   // README theo camera
@@ -197,11 +201,12 @@ function sceneIntro(sd, t) {
   g.save(); g.globalAlpha = k;
   // avatar + tên repo
   const ax = 64, ay = 300;
-  g.save(); rr(ax, ay, 116, 116, 28); g.fillStyle = '#121a2b'; g.fill(); g.clip(); if (avatar) g.drawImage(avatar, ax, ay, 116, 116); g.restore();
+  g.save(); rr(ax, ay, 116, 116, 28); g.fillStyle = P('#121a2b', '#ffffff'); g.fill(); g.clip(); if (avatar) g.drawImage(avatar, ax, ay, 116, 116); g.restore();
   g.fillStyle = '#4f9dff'; g.font = `800 58px ${FONT}`; g.textBaseline = 'middle'; g.textAlign = 'left';
   g.fillText((r.full_name || '').split('/').pop(), ax + 140, ay + 40);
-  g.fillStyle = '#9aa8c0'; g.font = `600 32px ${FONT}`;
-  const meta = [`⭐ ${r.stars >= 1000 ? (r.stars / 1000).toFixed(1) + 'k' : r.stars || 0}`, r.language].filter(Boolean).join('  ·  ');
+  g.fillStyle = P('#9aa8c0', '#6f6a62'); g.font = `600 32px ${FONT}`;
+  const st = Math.round((r.stars || 0) * (0.3 + 0.7 * easeOut(clamp((t - 0.2) / 1.2, 0, 1))));
+  const meta = [`⭐ ${st.toLocaleString(spec.lang === 'en' ? 'en-US' : 'vi-VN')}`, r.language].filter(Boolean).join('  ·  ');
   g.fillText(meta, ax + 140, ay + 92);
   g.restore();
   if (photoFor.has(sd.idx)) {
@@ -237,7 +242,7 @@ function sceneUse(sd, t) {
       g.save(); g.globalAlpha = Math.max(0, a); g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillStyle = tone(sd.tone); g.beginPath(); g.arc(78, yy, 8, 0, Math.PI * 2); g.fill();
       let fs = 40; g.font = `700 ${fs}px ${FONT}`; while (fs > 26 && g.measureText(it).width > 900) { fs -= 2; g.font = `700 ${fs}px ${FONT}`; }
-      g.fillStyle = '#e8eefc'; g.fillText(it, 106, yy + 2); g.restore();
+      g.fillStyle = P('#e8eefc', '#1c1a17'); g.fillText(it, 106, yy + 2); g.restore();
       yy += 60;
     });
     photo(sd, 60, yy, 960, 1120 - yy, t, 0.15);
@@ -247,16 +252,16 @@ function sceneUse(sd, t) {
     const top = Math.max(y + 40, 640), rowH = 92, h = 50 + items.length * rowH;
     const kk = easeOut((t - 0.5) / 0.4);
     g.save(); g.globalAlpha = kk; g.translate(0, (1 - kk) * 30);
-    rr(60, top, 960, h, 26); g.fillStyle = 'rgba(255,255,255,0.05)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 2; g.stroke();
+    rr(60, top, 960, h, 26); g.fillStyle = P('rgba(255,255,255,0.05)', '#ffffff'); g.fill(); g.strokeStyle = P('rgba(255,255,255,0.14)', 'rgba(28,26,23,0.12)'); g.lineWidth = 2; g.stroke();
     items.forEach((it, i) => {
       const a = easeOut((t - 0.8 - i * 0.3) / 0.3); if (a <= 0) return;
       g.globalAlpha = kk * a;
       const yy = top + 25 + i * rowH + rowH / 2;
       g.fillStyle = tone(sd.tone); g.beginPath(); g.arc(110, yy, 10, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#e8eefc'; g.font = `700 42px ${FONT}`; g.textBaseline = 'middle'; g.fillText(it, 145, yy + 2);
+      g.fillStyle = P('#e8eefc', '#1c1a17'); g.font = `700 42px ${FONT}`; g.textBaseline = 'middle'; g.fillText(it, 145, yy + 2);
     });
     g.restore();
-    g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = `500 28px ${FONT}`; g.textBaseline = 'alphabetic';
+    g.fillStyle = P('rgba(255,255,255,0.35)', 'rgba(28,26,23,0.45)'); g.font = `500 28px ${FONT}`; g.textBaseline = 'alphabetic';
     g.fillText(spec.lang === 'en' ? '* Illustrative example' : '* Ví dụ minh hoạ', 64, top + h + 50);
   }
 }
@@ -282,12 +287,12 @@ function sceneOutro(sd, t) {
   g.save(); g.translate(W / 2, by + 55); g.scale(k, k); g.translate(-W / 2, -(by + 55));
   rr(W / 2 - 210, by, 420, 110, 55); g.fillStyle = tone(sd.tone || 'blue'); g.fill();
   g.fillStyle = '#0b1020'; g.font = `900 52px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Follow', W / 2, by + 58);
-  if (spec.handle) { g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = `700 40px ${FONT}`; g.fillText(spec.handle, W / 2, by + 180); }
+  if (spec.handle) { g.fillStyle = P('rgba(255,255,255,0.8)', 'rgba(28,26,23,0.7)'); g.font = `700 40px ${FONT}`; g.fillText(spec.handle, W / 2, by + 180); }
   g.restore();
 }
 function handle() {
   if (!spec.handle) return;
-  g.font = `700 32px ${FONT}`; g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,0.55)'; g.textBaseline = 'alphabetic'; g.fillText(spec.handle, W / 2, 230);
+  g.font = `700 32px ${FONT}`; g.textAlign = 'center'; g.fillStyle = P('rgba(255,255,255,0.55)', 'rgba(28,26,23,0.5)'); g.textBaseline = 'alphabetic'; g.fillText(spec.handle, W / 2, 230);
 }
 
 // ---------------- dựng ----------------

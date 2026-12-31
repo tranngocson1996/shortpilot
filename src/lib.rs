@@ -13,6 +13,7 @@ pub mod ffmpeg;
 pub mod google_tts;
 pub mod icons;
 pub mod ideas;
+pub mod listicle;
 pub mod llm;
 pub mod music;
 pub mod oauth;

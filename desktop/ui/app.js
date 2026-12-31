@@ -15,7 +15,9 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", demo: "Demo màn hình (con trỏ tự bấm)", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { list_intro: "Top N: mở đầu (lưới logo)", list_item: "Top N: 1 nhịp của repo", list_outro: "Top N: bảng tổng hợp", graph: "Đồ thị tự vẽ (kiểu Manim)", morph: "Hình biến hình (kiểu Manim)", hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", demo: "Demo màn hình (con trỏ tự bấm)", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
+const WIDGETS = { card: "Thẻ repo (ảnh GitHub)", stars: "Số sao đếm tăng", terminal: "Terminal tự gõ lệnh", code: "Code tự gõ", check: "Danh sách tích" };
+const CURVES_UI = { up: "Tăng đều", exp: "Tăng vọt", log: "Tăng nhanh rồi chững", down: "Giảm", wave: "Lên xuống", peak: "Lên đỉnh rồi giảm" };
 const TONES_UI = { "": "Mặc định", red: "Đỏ (vấn đề, cảnh báo)", green: "Xanh lá (điểm tốt)", blue: "Xanh dương", orange: "Cam", purple: "Tím", yellow: "Vàng" };
 const SETTINGS = { office: "Văn phòng", home: "Trong nhà", street: "Đường phố", classroom: "Lớp học (bảng đen)", server_room: "Phòng server", space: "Vũ trụ", park: "Công viên", stage: "Sân khấu", globe: "Địa cầu" };
 const SCREENS = { form: "Điền form", list: "Danh sách việc", chat: "Khung chat", terminal: "Terminal" };
@@ -135,7 +137,7 @@ function renderTemplates() {
   const desc = () => {
     const t = TEMPLATES.find((t) => t.id === $("#tpl").value);
     $("#tpl-desc").textContent = t?.description || "";
-    $("#topic").placeholder = t?.id === "repo_review" ? "Dán link repo, ví dụ: https://github.com/opendatalab/MinerU (có thể thêm ghi chú: review cho người mới, nhấn mạnh bảo mật…)" : t?.id === "ai_tool" ? "Dán link hoặc nội dung giới thiệu công cụ, ví dụ: https://… (nói rõ công cụ làm được việc gì)" : "Ví dụ: Docker là gì? Giải thích cho người mới bằng ví dụ đời thường";
+    $("#topic").placeholder = t?.id === "repo_list" ? "Ví dụ: 5 repo AI agent miễn phí · 7 repo GitHub làm video · hoặc dán nhiều link repo cách nhau dấu cách" : t?.id === "repo_review" ? "Dán link repo, ví dụ: https://github.com/opendatalab/MinerU (có thể thêm ghi chú: review cho người mới, nhấn mạnh bảo mật…)" : t?.id === "ai_tool" ? "Dán link hoặc nội dung giới thiệu công cụ, ví dụ: https://… (nói rõ công cụ làm được việc gì)" : "Ví dụ: Docker là gì? Giải thích cho người mới bằng ví dụ đời thường";
     // mỗi thể loại có giọng hợp sẵn (IT: giọng nam), người dùng vẫn đổi được
     const lang = $("#lang").value;
     $("#voice").innerHTML = voiceOptions(BEST[lang] || (lang === "en" ? EN_VOICE : CFG.voice.voice), lang);
@@ -194,7 +196,22 @@ function sceneHtml(sc, i, n) {
       ? `<div class="two" style="grid-template-columns:1fr 1fr"><div><label>Kiểu màn hình</label><select data-k="setting">${opt(SCREENS, sc.setting || "list")}</select></div><div><label>Tên trên thanh cửa sổ</label><input type="text" data-k="focus" value="${esc(sc.focus)}" placeholder="Quản lý sản phẩm"></div></div>
        <div class="muted small" style="margin-top:4px">Tiêu đề 2 màu: viết "Phần đen|phần xanh", ví dụ "Tự điền|cả trang bán hàng"</div>`
       : "";
+  const accentNote = `<div class="muted small" style="margin-top:4px">Tô màu: bọc từ trong dấu sao, ví dụ "Viết *HTML* là ra video", hoặc "Phần đen|phần màu"</div>`;
+  const listExtra =
+    k === "list_item"
+      ? `<div class="two" style="grid-template-columns:1fr 1fr"><div><label>Kiểu minh hoạ</label><select data-k="setting">${opt(WIDGETS, sc.setting || "card")}</select></div><div><label>Nhãn nghiêng (tuỳ chọn)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="TypeScript · MIT"></div></div>${accentNote}
+         ${["terminal", "code"].includes(sc.setting) ? `<label>${sc.setting === "terminal" ? "Lệnh (mỗi dòng 1 lệnh)" : "Code (tối đa ~11 dòng)"}</label><textarea class="mono" rows="${Math.max(3, (sc.code || "").split("\n").length + 1)}" data-k="code">${esc(sc.code)}</textarea>` : ""}
+         <div class="muted small" style="margin-top:4px">Repo: ${esc(sc.focus || "")}</div>`
+      : k === "list_intro" || k === "list_outro"
+      ? `${accentNote}<div class="muted small" style="margin-top:4px">Danh sách repo lấy tự động theo thứ tự các nhịp bên dưới.</div>`
+      : k === "graph"
+      ? `<label>Kiểu đường</label><select data-k="setting">${opt(CURVES_UI, sc.setting || "up")}</select>${accentNote}`
+      : k === "morph"
+      ? accentNote
+      : "";
   const itemLabel = {
+    graph: "Nhãn trục ngang / nhãn trục dọc / công thức (mỗi dòng 1, dòng 3 tuỳ chọn)",
+    morph: "Các bước biến hình (2–4 nhãn ngắn, mỗi dòng 1)",
     demo: 'Nội dung màn hình (mỗi dòng 1 ý). Form: "Tên ô: nội dung" · Chat: dòng đầu là người dùng, sau là AI · Terminal: lệnh bắt đầu bằng "$ "',
     bullets: "Các ý (mỗi dòng 1 ý)",
     terminal: 'Các dòng terminal (lệnh bắt đầu bằng "$ ")',
@@ -204,7 +221,8 @@ function sceneHtml(sc, i, n) {
     usecase: "Dòng ví dụ minh hoạ (tuỳ chọn)",
     compare: 'Mỗi dòng dạng "A | B" — dòng đầu là tên 2 thứ, các dòng sau là điểm khác nhau',
   }[k];
-  if (itemLabel)
+  if (k === "list_item" && sc.setting === "check") extra = `<label>Các dòng tích (dòng bắt đầu bằng "!" hoặc "$" tô màu cảnh báo)</label><textarea rows="${Math.max(3, (sc.items || []).length + 1)}" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>`;
+  else if (itemLabel)
     extra = `<label>${itemLabel}</label><textarea class="${k === "terminal" ? "mono" : ""}" rows="${Math.max(3, (sc.items || []).length + 1)}" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>`;
   if (k === "code")
     extra = `<div class="two"><div><label>Code (tối đa ~11 dòng, 40 ký tự/dòng)</label><textarea class="mono" rows="${Math.max(4, (sc.code || "").split("\n").length + 1)}" data-k="code">${esc(sc.code)}</textarea></div><div><label>Ngôn ngữ</label><input type="text" data-k="lang" value="${esc(sc.lang)}" placeholder="python"></div></div>`;
@@ -220,9 +238,10 @@ function sceneHtml(sc, i, n) {
     ${toonExtra}
     ${repoExtra}
     ${demoExtra}
+    ${listExtra}
     ${k === "stick" || k === "toon" ? actorsHtml(sc) : ""}
     ${k === "toon" ? `<label>Chữ trên bảng (chỉ dùng ở bối cảnh Lớp học, mỗi dòng 1 ý)</label><textarea rows="2" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>` : ""}
-    ${["code", "terminal", "demo", "outro"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
+    ${["code", "terminal", "demo", "outro", "list_intro", "list_item", "list_outro", "graph", "morph"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
     ${k === "hook" || k === "stock" ? `<label>Từ khoá video nền (tiếng Anh, Pexels)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="programmer laptop night">` : ""}
   </div>`;
 }
@@ -396,7 +415,7 @@ function bindEditor() {
       await saveNow();
       return renderEditor();
     }
-    if (e.target.matches('select[data-k="type"]')) {
+    if (e.target.matches('select[data-k="type"]') || (e.target.matches('select[data-k="setting"]') && e.target.closest(".scene") && $('[data-k="type"]', e.target.closest(".scene")).value === "list_item")) {
       cur.project.script = readScript();
       await saveNow();
       renderEditor();
@@ -894,6 +913,8 @@ async function renderSettings() {
       ${field("Hiệu ứng âm thanh", "video.sfx", "checkbox", { help: "Whoosh khi chuyển cảnh, pop khi hiện ý mới, tiếng gõ phím khi hiện code. Muốn dùng âm thanh riêng: thả file whoosh / pop / click / boom / ding (.wav/.mp3) vào thư mục sfx trong thư mục dữ liệu." })}
       ${field("Âm lượng hiệu ứng", "video.sfx_volume", "range", { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
       ${field("Thanh tiến độ", "video.progress_bar", "checkbox", { help: "Thanh mảnh chạy ở mép trên, giúp người xem biết còn bao lâu" })}
+      ${field("Giao diện", "video.theme", "select", { options: [["auto", "Tự động (mỗi thể loại một kiểu)"], ["light", "Sáng: nền kem kiểu biên tập"], ["dark", "Tối"]], help: "Sáng: nền kem, chữ đậm, 1 màu nhấn đỏ đô như các video viral dạng \"7 repo GitHub\". Thể loại Top N repo và Công cụ AI luôn sáng ở chế độ Tự động. Hoạt hình 3D giữ nguyên." })}
+      ${field("Phụ đề chạy", "video.subtitles", "select", { options: [["auto", "Tự động (tắt ở dạng tiêu đề to như Top N repo)"], ["on", "Luôn hiện"], ["off", "Tắt"]], help: "Dạng tiêu đề to dùng chính tiêu đề làm phụ đề nên gọn hơn, giống video mẫu." })}
       ${field("Đăng YouTube bản 2K", "video.youtube_2k", "checkbox", { help: "Lúc đăng YouTube, app tạo thêm bản 1440×2560. YouTube nén video từ 1440p bằng chuẩn tốt hơn (VP9) nên chữ và hình nét hơn hẳn bản 1080p. Facebook, TikTok vẫn dùng bản 1080p (đúng chuẩn của họ)." })}
       ${field("Bộ mã hoá", "video.encoder", "select", { options: [["auto", "Tự động (dùng phần cứng nếu có)"], ["libx264", "libx264 (phần mềm, ổn định)"]] })}
     </div>

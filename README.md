@@ -61,6 +61,20 @@ Thêm thể loại mới: viết prompt trong `src/prompts/<id>.md` và khai bá
 Google Trends; bỏ các tin đã làm (`seen.json`); AI chọn chủ đề, trộn repo GitHub (dạng review repo) với tin công nghệ;
 viết kịch bản (3 hook) và dựng video vào mục Dự án với nhãn “🤖 Tự động · mới”. Đóng cửa sổ thì app vẫn chạy ở khay hệ thống.
 
+## Dạng biên tập “Top N repo” và cảnh kiểu Manim
+
+Học từ video viral “7 repo GitHub làm video” (trang dựng `src/list/list.html`):
+
+- **Thể loại Top N repo GitHub**: nhập chủ đề (“5 repo AI agent miễn phí”) hoặc dán nhiều link repo. App tìm repo
+  (GitHub Search + Trending), AI chọn đúng chủ đề, lấy số sao, tuổi đời, giấy phép, lệnh cài, ảnh thẻ repo; mở đầu
+  bằng lưới logo, bộ đếm “01 / 07” ở góc, mỗi repo 3–4 nhịp (thẻ repo → số sao đếm tăng → terminal tự gõ lệnh cài
+  → hợp với ai + giấy phép), cuối là bảng tổng hợp + “Lưu lại lúc cần mở ra”. Tiêu đề to thay phụ đề.
+- **Giao diện sáng/tối** (Cài đặt → Video): nền kem kiểu biên tập cho mọi thể loại (trừ hoạt hình 3D);
+  **Phụ đề chạy**: tự động / hiện / tắt.
+- **Cảnh kiểu Manim** cho video giải thích / tin: `graph` (đồ thị tự vẽ, chấm chạy theo) và `morph` (hình biến hình).
+- Chuyển động dùng đường cong gia tốc tự viết (không dùng GSAP: giấy phép GSAP cấm dùng trong công cụ tạo hoạt hình
+  không cần code).
+
 ## Đăng bài & bot Telegram (giống PagePilot)
 
 Kết nối trong **Cài đặt → Kênh đăng**:
