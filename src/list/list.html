@@ -140,8 +140,14 @@ function header(sd, t) {
 // tiêu đề to ở giữa trên: từng chữ trồi lên lần lượt
 function headline(sd, t, cy = 470, max = 96) {
   const toks = tokens(sd.text); if (!toks.length) return;
-  let fs = max, lines;
-  for (; ; fs -= 4) { font(900, fs); lines = headlineLines(toks, 930); if (fs <= 56 || lines.length <= 2) break; }
+  let fs = max, lines = null;
+  // có dấu "|": thu nhỏ chữ cho tới khi ngắt đúng chỗ đó (giống video mẫu: dòng đen / dòng màu)
+  const bi = toks.findIndex((x) => x.brk);
+  if (bi > 0) {
+    const width = (ws) => g.measureText(ws.map((x) => x.w).join(' ')).width;
+    for (let f = max; f >= 64; f -= 4) { font(900, f); if (width(toks.slice(0, bi)) <= 930 && width(toks.slice(bi)) <= 930) { fs = f; lines = [toks.slice(0, bi), toks.slice(bi)]; break; } }
+  }
+  if (!lines) for (fs = max; ; fs -= 4) { font(900, fs); lines = headlineLines(toks, 930); if (fs <= 56 || lines.length <= 2) break; }
   const lh = fs * 1.14; let y = cy - (lines.length - 1) * lh / 2; let wi = 0;
   g.textBaseline = 'middle'; g.textAlign = 'left';
   for (const ln of lines) {
@@ -209,7 +215,9 @@ function wTerminal(sd, t) {
   const x = 60, y = 660, w = 960, h = 600, p = tw(t, 0.05, 0.45, E.p3out);
   g.save(); g.globalAlpha = p; g.translate(0, (1 - p) * 40); panel(x, y, w, h, 'Terminal');
   const lines = String(sd.code || '').split('\n').filter((l) => l.trim()).slice(0, 6);
-  const fs = 34, cps = 30; font(600, fs, MONO); g.textAlign = 'left'; g.textBaseline = 'middle';
+  const fs = 34; font(600, fs, MONO); g.textAlign = 'left'; g.textBaseline = 'middle';
+  // gõ nhanh hơn khi lệnh dài để luôn gõ xong trong nhịp
+  const chars = lines.reduce((a, l) => a + l.length + 2, 0), cps = Math.max(30, chars / Math.max(0.8, sd.dur * 0.55 - lines.length * 0.35));
   const split = (str) => { const out = []; let rest = str; while (rest.length) { let n = rest.length; while (n > 1 && g.measureText(rest.slice(0, n)).width > w - 80) n--; out.push(rest.slice(0, n)); rest = rest.slice(n); } return out; };
   let at = 0.45, yy = y + 120, typing = false;
   for (const raw of lines) {

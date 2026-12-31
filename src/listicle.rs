@@ -217,8 +217,18 @@ pub async fn fetch_repo(
                     1
                 }
             };
-            cmds.sort_by_key(|c| rank(c));
-            out.cmds = cmds.into_iter().take(3).collect();
+            // bỏ lệnh viết tiếp dòng sau ("\\" cuối dòng), ưu tiên lệnh ngắn; tổng ≤ 150 ký tự cho kịp gõ
+            cmds.retain(|c| !c.trim_end().ends_with('\\') && c.len() <= 110);
+            cmds.sort_by_key(|c| (rank(c), c.len()));
+            let mut total = 0;
+            out.cmds = cmds
+                .into_iter()
+                .take_while(|c| {
+                    total += c.len();
+                    total <= 150
+                })
+                .take(3)
+                .collect();
             let (snip, lang) = first_snippet(&raw);
             out.snippet = snip;
             out.snippet_lang = lang;
