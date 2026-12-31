@@ -1,0 +1,17 @@
+ShortPilot
+Copyright (C) 2026 tranngocson1996 (https://github.com/tranngocson1996)
+
+ShortPilot is published under the GNU Lesser General Public License v3 (LGPL-3.0),
+the same license as Odoo Community, in the file COPYING.LESSER. The full text of the
+GNU General Public License v3, which the LGPL incorporates, is in the file COPYING.
+
+You may use, study and share this software under the terms of the LGPL-3.0. If you
+distribute a modified version, you must keep this copyright notice, state your changes
+and publish the source code of your modifications under the same license.
+
+The names "ShortPilot" and "PagePilot", and the app icons, are not licensed for use
+in derived products: a modified version must use a different name and icon.
+
+Third-party components keep their own licenses (Apache-2.0, MIT, CC0, ISC), listed in
+README.md, section "Giấy phép bên thứ ba", and in src/bambu/NOTICE.md.
+

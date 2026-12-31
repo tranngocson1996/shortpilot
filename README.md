@@ -158,7 +158,7 @@ shortpilot bot                               # chạy liên tục: bot Telegram 
 ## Giấy phép
 
 Copyright © 2026 tranngocson1996. ShortPilot phát hành theo **GNU LGPL v3** (giống Odoo Community), xem
-[LICENSE](LICENSE) và [COPYING](COPYING). Được dùng, học và chia sẻ; ai phân phối bản đã sửa phải giữ thông báo
+[COPYING.LESSER](COPYING.LESSER), [COPYING](COPYING) và [NOTICE](NOTICE). Được dùng, học và chia sẻ; ai phân phối bản đã sửa phải giữ thông báo
 bản quyền, ghi rõ thay đổi và công bố mã nguồn phần sửa theo cùng giấy phép. Tên “ShortPilot” và icon không được
 dùng cho sản phẩm phái sinh.
 
