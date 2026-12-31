@@ -155,6 +155,13 @@ shortpilot bot                               # chạy liên tục: bot Telegram 
 3. Ảnh/video AI (ComfyUI, Veo/Kling), drama nhiều cảnh giữ khuôn mặt nhân vật.
 4. Đăng tự động (xong): Facebook Reels, YouTube Shorts, TikTok, bot Telegram duyệt video, xếp lịch đăng. Còn lại: kéo số liệu về.
 
+## Giấy phép
+
+Copyright © 2026 tranngocson1996. ShortPilot phát hành theo **GNU LGPL v3** (giống Odoo Community), xem
+[LICENSE](LICENSE) và [COPYING](COPYING). Được dùng, học và chia sẻ; ai phân phối bản đã sửa phải giữ thông báo
+bản quyền, ghi rõ thay đổi và công bố mã nguồn phần sửa theo cùng giấy phép. Tên “ShortPilot” và icon không được
+dùng cho sản phẩm phái sinh.
+
 ## Giấy phép bên thứ ba
 
 - three.js (MIT) — `src/toon/three.*.min.js`
