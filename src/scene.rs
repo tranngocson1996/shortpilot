@@ -118,6 +118,48 @@ pub(crate) fn svg_doc(w: u32, h: u32, body: &str) -> String {
     )
 }
 
+/// Độ sáng tương đối của màu "#rrggbb" (WCAG)
+fn luminance(c: [f64; 3]) -> f64 {
+    let f = |v: f64| {
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+}
+
+fn rgb(hex: &str) -> Option<[f64; 3]> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
+    Some([p(0), p(2), p(4)])
+}
+
+/// Màu nhấn quá tối so với nền thì pha sáng dần cho dễ đọc (tương phản ít nhất 5.5:1), giữ tông màu.
+/// Màu đã đủ sáng hoặc viết không đúng dạng "#rrggbb" thì giữ nguyên.
+pub fn readable_accent(accent: &str, bg: &str) -> String {
+    let (Some(a), Some(b)) = (rgb(accent), rgb(bg)) else {
+        return accent.to_string();
+    };
+    let lb = luminance(b);
+    for k in 0..=20 {
+        let m = k as f64 / 20.0;
+        let c = a.map(|v| v + (1.0 - v) * m);
+        if (luminance(c) + 0.05) / (lb + 0.05) >= 5.5 {
+            if k == 0 {
+                return accent.to_string();
+            }
+            let [r, g, b] = c.map(|v| (v * 255.0).round() as u8);
+            return format!("#{r:02x}{g:02x}{b:02x}");
+        }
+    }
+    accent.to_string()
+}
+
 /// Nền tự tạo: gradient + lưới mờ + 2 quầng sáng màu nhấn
 pub fn background_svg(look: &Look) -> String {
     if look.paper {
@@ -1177,6 +1219,17 @@ pub fn subtitle_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_accent_gets_readable() {
+        // màu tím đậm chìm trên nền tối → sáng lên; màu sẵn sáng và màu viết sai giữ nguyên
+        let c = readable_accent("#6f1ed2", "#1e1b4b");
+        let ratio =
+            (luminance(rgb(&c).unwrap()) + 0.05) / (luminance(rgb("#1e1b4b").unwrap()) + 0.05);
+        assert!(c != "#6f1ed2" && ratio >= 5.4, "{c} {ratio}");
+        assert_eq!(readable_accent("#a78bfa", "#0f0a24"), "#a78bfa");
+        assert_eq!(readable_accent("tím", "#0f0a24"), "tím");
+    }
 
     fn w(t: &str, s: f64, e: f64) -> Word {
         Word {

@@ -1,0 +1,267 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>html,body{margin:0;background:#fff}</style></head>
+<body>
+<script type="module">
+// ShortPilot — dạng "Công cụ AI mới": nền sáng, cửa sổ app mô phỏng có con trỏ tự bấm / tự gõ.
+// Mốc thời gian từng thao tác (sd.at) do app tính sẵn để tiếng click khớp với hình.
+const post = async (p, b) => {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(p, { method: 'POST', body: b });
+      if (r.ok) return r;
+      throw new Error(`HTTP ${r.status} ${p}`);
+    } catch (e) {
+      if (i >= 11) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(2000, 100 * 2 ** i)));
+    }
+  }
+};
+window.onerror = (m, s, l, c, e) => { post('/error', `${m} @${l}:${c} ${(e && e.stack) || ''}`).catch(() => {}); };
+window.onunhandledrejection = (e) => { post('/error', String(e.reason && (e.reason.stack || e.reason))).catch(() => {}); };
+
+const spec = await (await fetch('/spec.json')).json();
+const W = 1080, H = 1920, FPS = spec.fps || 30, EN = spec.lang === 'en';
+const FONT = `"Be Vietnam Pro", "SF Pro Display", "Segoe UI", "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+const MONO = `"JetBrains Mono", Menlo, Consolas, monospace`;
+const INK = '#101828', SUB = '#5b6678', LINE = '#d8dfeb', BLUE = '#1f5eff', GREEN = '#0f9f6e';
+const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => { t = clamp(t, 0, 1); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+const back = (t) => { t = clamp(t, 0, 1); const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+const font = (w, s, f = FONT) => { g.font = `${w} ${s}px ${f}`; };
+async function img(src) { const i = new Image(); i.src = src; await i.decode(); return i; }
+
+function wrap(text, maxW) {
+  const out = []; let cur = '';
+  for (let w of String(text || '').split(/\s+/).filter(Boolean)) {
+    // từ dài hơn cả dòng (link, lệnh) thì cắt
+    while (g.measureText(w).width > maxW && w.length > 4) {
+      let n = w.length - 1; while (n > 1 && g.measureText(w.slice(0, n)).width > maxW) n--;
+      if (cur) { out.push(cur); cur = ''; }
+      out.push(w.slice(0, n)); w = w.slice(n);
+    }
+    const t = cur ? cur + ' ' + w : w;
+    if (g.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+// chữ 1 dòng: thu nhỏ cho vừa, vẫn quá dài thì thêm …
+function fit(text, x, y, maxW, weight, size, min, f = FONT) {
+  let s = size; font(weight, s, f);
+  while (s > min && g.measureText(text).width > maxW) { s -= 1; font(weight, s, f); }
+  if (g.measureText(text).width > maxW) { while (text.length > 1 && g.measureText(text + '…').width > maxW) text = text.slice(0, -1); text += '…'; }
+  g.fillText(text, x, y);
+  return g.measureText(text).width;
+}
+
+function background(t) {
+  g.fillStyle = '#f3f6fd'; g.fillRect(0, 0, W, H);
+  for (const [x, y, r, c] of [[120, 300, 760, 'rgba(120,160,255,0.38)'], [1000, 1150, 760, 'rgba(255,190,150,0.36)'], [300, 1800, 700, 'rgba(150,215,255,0.35)']]) {
+    const yy = y + Math.sin(t * 0.35 + x) * 40, gr = g.createRadialGradient(x, yy, 0, x, yy, r);
+    gr.addColorStop(0, c); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  }
+}
+
+// nhãn tên công cụ + tiêu đề 2 màu ("phần đen|phần xanh"; không có "|" thì tô xanh nửa sau)
+function header(sd, t) {
+  const k = sd.first ? 1 : easeOut(t / 0.3);
+  g.save(); g.globalAlpha = k; g.translate(0, (1 - k) * 24); g.textBaseline = 'middle'; g.textAlign = 'left';
+  if (spec.tag) {
+    font(800, 28); const w = g.measureText(spec.tag.toUpperCase()).width + 62;
+    rr(60, 176, w, 52, 14); g.fillStyle = '#dce7ff'; g.fill();
+    g.fillStyle = BLUE; g.beginPath(); g.arc(86, 202, 7, 0, Math.PI * 2); g.fill(); g.fillText(spec.tag.toUpperCase(), 104, 204);
+  }
+  let words = [];
+  if (sd.text.includes('|')) sd.text.split('|').forEach((p, i) => p.trim().split(/\s+/).filter(Boolean).forEach((w) => words.push([w, i > 0])));
+  else { const ws = sd.text.trim().split(/\s+/).filter(Boolean); words = ws.map((w, i) => [w, ws.length > 1 && i >= Math.ceil(ws.length / 2)]); }
+  font(900, 66); const oneLine = g.measureText(words.map((w) => w[0]).join(' ')).width <= 900;
+  let fs = 84, rows;
+  for (; ; fs -= 4) {
+    font(900, fs); rows = [[]]; let x = 0; const sp = g.measureText(' ').width;
+    for (const w of words) { const ww = g.measureText(w[0]).width; if (x + ww > 900 && x > 0) { rows.push([]); x = 0; } rows[rows.length - 1].push([...w, x, ww]); x += ww + sp; }
+    // ưu tiên gọn 1 dòng khi chữ còn đủ to, tránh rớt 1 chữ xuống dòng 2
+    const ok = rows.length <= 2 && rows.flat().every((w) => w[3] <= 900);
+    if (fs <= 44 || (ok && (rows.length === 1 || !oneLine))) break;
+  }
+  const lh = fs * 1.14, y0 = 252;
+  g.fillStyle = BLUE; g.fillRect(60, y0 + 6, 8, rows.length * lh - 12);
+  rows.forEach((r, i) => r.forEach(([w, c, x]) => { g.fillStyle = c ? BLUE : INK; g.fillText(w, 90 + x, y0 + lh * (i + 0.5)); }));
+  g.restore();
+}
+
+// ---------------- cửa sổ app mô phỏng ----------------
+const WIN = { x: 60, y: 486, w: 960, h: 640, bar: 62 };
+function win(sd, t, dark) {
+  const { x, y, w, h, bar } = WIN;
+  g.shadowColor = 'rgba(30,55,110,0.28)'; g.shadowBlur = 50; g.shadowOffsetY = 18; rr(x, y, w, h, 24); g.fillStyle = dark ? '#111827' : '#ffffff'; g.fill();
+  g.shadowBlur = 0; g.shadowOffsetY = 0; g.shadowColor = 'transparent';
+  rr(x, y, w, h, 24); g.clip();
+  g.fillStyle = dark ? '#1c2536' : '#eef2f9'; g.fillRect(x, y, w, bar);
+  ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(x + 34 + i * 30, y + bar / 2, 9, 0, Math.PI * 2); g.fill(); });
+  g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = dark ? '#a9b7cf' : SUB;
+  fit(sd.focus || spec.tag || '', x + w / 2, y + bar / 2 + 1, 520, 700, 27, 20);
+  // nói rõ đây là hình mô phỏng, không phải ảnh chụp thật
+  g.textAlign = 'right'; font(600, 21); g.fillStyle = dark ? '#8fa0bd' : '#66728a'; g.fillText(EN ? 'Simulated' : 'Mô phỏng', x + w - 24, y + bar / 2 + 1);
+  g.textAlign = 'left';
+}
+function caret(x, y, h, t, color) { if (Math.floor(t * 2.4) % 2 === 0) { g.fillStyle = color; g.fillRect(x + 4, y - h / 2, 4, h); } }
+const typed = (s, t, at, dur) => { const c = [...s]; return c.slice(0, Math.floor(clamp((t - at) / dur, 0, 1) * c.length)).join(''); };
+const gapAt = (sd, k) => ((sd.at[k + 1] ?? sd.dur) - sd.at[k]);
+
+function cursor(pts, t) {
+  // pts: [{x, y, at}] — tới nơi đúng lúc bấm
+  let p = { x: 900, y: 1070 };
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], from = i ? pts[i - 1] : p, move = Math.min(0.45, i ? (a.at - pts[i - 1].at) * 0.55 : 0.6);
+    if (t < a.at - move) { p = from; break; }
+    const m = ease((t - (a.at - move)) / move); p = { x: lerp(from.x, a.x, m), y: lerp(from.y, a.y, m) };
+    if (m < 1) break;
+  }
+  let press = 0;
+  for (const a of pts) { const d = t - a.at; if (d >= 0 && d < 0.35) { press = 1 - d / 0.35; g.strokeStyle = `rgba(31,94,255,${press})`; g.lineWidth = 6; g.beginPath(); g.arc(a.x, a.y, 16 + (1 - press) * 46, 0, Math.PI * 2); g.stroke(); } }
+  g.save(); g.translate(p.x, p.y); const s = 2.5 * (1 - 0.14 * press); g.scale(s, s);
+  g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 10; g.shadowOffsetY = 4;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 25); g.lineTo(6.2, 19.4); g.lineTo(10.4, 29); g.lineTo(15, 27); g.lineTo(10.9, 17.8); g.lineTo(19, 17.8); g.closePath();
+  g.fillStyle = BLUE; g.fill(); g.shadowColor = 'transparent'; g.lineWidth = 2; g.strokeStyle = '#fff'; g.lineJoin = 'round'; g.stroke(); g.restore();
+}
+const split = (s) => { const i = s.indexOf(':'); return i > 0 ? [s.slice(0, i).trim(), s.slice(i + 1).trim()] : ['', s.trim()]; };
+
+function screenForm(sd, t) {
+  const rows = sd.items.slice(0, 4), n = rows.length, x = WIN.x + 44, w = WIN.w - 88, top = WIN.y + WIN.bar + 22;
+  const rowH = Math.min(118, (WIN.h - WIN.bar - 130) / n), pts = [];
+  rows.forEach((it, k) => {
+    const [lab, val] = split(it), y = top + k * rowH, bh = Math.min(68, rowH - 42), on = t >= sd.at[k] && (k === n - 1 ? t < sd.at[n] : t < sd.at[k + 1]);
+    g.textBaseline = 'middle'; g.fillStyle = SUB; fit(lab || (EN ? 'Input' : 'Nội dung'), x, y + 17, w, 700, 27, 20);
+    rr(x, y + 36, w, bh, 14); g.fillStyle = on ? '#f0f5ff' : '#fff'; g.fill(); g.lineWidth = on ? 4 : 2; g.strokeStyle = on ? BLUE : LINE; g.stroke();
+    const s = typed(val, t, sd.at[k] + 0.08, Math.min(1.1, gapAt(sd, k) * 0.6)); g.fillStyle = INK;
+    // cỡ chữ tính theo câu đầy đủ để không nhảy khi đang gõ
+    let fs = 36; font(700, fs); while (fs > 22 && g.measureText(val).width > w - 60) { fs--; font(700, fs); }
+    let shown = s; while (shown.length > 1 && g.measureText(shown).width > w - 60) shown = shown.slice(1);
+    g.fillText(shown, x + 24, y + 37 + bh / 2); if (on) caret(x + 24 + g.measureText(shown).width, y + 36 + bh / 2, 38, t, BLUE);
+    pts.push({ x: x + w * (0.45 + 0.12 * (k % 3)), y: y + 40 + bh / 2, at: sd.at[k] });
+  });
+  const done = t >= sd.at[n], by = WIN.y + WIN.h - 96, bw = 300;
+  rr(x, by, bw, 70, 16); g.fillStyle = done ? GREEN : BLUE; g.fill(); g.fillStyle = '#fff'; g.textAlign = 'center'; font(800, 32);
+  g.fillText(done ? (EN ? '✓ Done' : '✓ Đã xong') : (EN ? 'Run' : 'Chạy'), x + bw / 2, by + 37); g.textAlign = 'left';
+  pts.push({ x: x + bw * 0.88, y: by + 46, at: sd.at[n] });
+  cursor(pts, t);
+}
+function screenList(sd, t) {
+  const rows = sd.items.slice(0, 5), n = rows.length, x = WIN.x + 40, w = WIN.w - 80, top = WIN.y + WIN.bar + 26, avail = WIN.h - WIN.bar - 48;
+  const rowH = Math.min(130, avail / n), pts = [];
+  rows.forEach((it, k) => {
+    const y = top + k * rowH + (avail - n * rowH) / 2, h = rowH - 16, d = t - sd.at[k], on = d >= 0, [a, b] = split(it);
+    rr(x, y, w, h, 18); g.fillStyle = on ? '#eafaf3' : '#f6f8fc'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = on ? '#7fd6b4' : LINE; g.stroke();
+    const cx = x + 52, cy = y + h / 2; rr(cx - 23, cy - 23, 46, 46, 13); g.fillStyle = on ? GREEN : '#fff'; g.fill(); g.lineWidth = 3; g.strokeStyle = on ? GREEN : '#b3bfd1'; g.stroke();
+    if (on) { const s = back(d / 0.25); g.save(); g.translate(cx, cy); g.scale(s, s); g.strokeStyle = '#fff'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(-11, 1); g.lineTo(-3, 9); g.lineTo(12, -9); g.stroke(); g.restore(); }
+    g.textBaseline = 'middle'; g.fillStyle = INK;
+    if (a && h > 84) { fit(a, x + 100, cy - 19, w - 130, 800, 36, 24); g.fillStyle = SUB; fit(b, x + 100, cy + 24, w - 130, 600, 28, 20); }
+    else fit(it, x + 100, cy + 1, w - 130, 700, 36, 22);
+    pts.push({ x: cx + 6, y: cy + 6, at: sd.at[k] });
+  });
+  cursor(pts, t);
+}
+function screenChat(sd, t) {
+  const msgs = sd.items.slice(0, 4), x = WIN.x + 36, w = WIN.w - 72, top = WIN.y + WIN.bar + 26, avail = WIN.h - WIN.bar - 50;
+  let fs = 38, lay;
+  for (; ; fs -= 2) {
+    font(650, fs); lay = msgs.map((m) => { const lines = wrap(m, w * 0.8 - 60); return { lines, w: Math.max(...lines.map((l) => g.measureText(l).width)) + 60, h: lines.length * fs * 1.32 + 38 }; });
+    if (fs <= 22 || lay.reduce((a, l) => a + l.h + 20, -20) <= avail) break;
+  }
+  let y = top;
+  lay.forEach((l, k) => {
+    const me = k === 0, d = t - sd.at[k], wait = k && d < 0 && t >= sd.at[k - 1] + (k === 1 ? Math.min(1.1, gapAt(sd, 0) * 0.55) : 0.15), bx = me ? x + w - l.w : x;
+    if (wait) { // đang trả lời…
+      rr(x, y, 130, 66, 26); g.fillStyle = '#eef2f9'; g.fill();
+      for (let i = 0; i < 3; i++) { g.fillStyle = `rgba(80,95,120,${0.35 + 0.5 * Math.max(0, Math.sin(t * 9 - i))})`; g.beginPath(); g.arc(x + 38 + i * 27, y + 33, 8, 0, Math.PI * 2); g.fill(); }
+    }
+    if (d >= 0 || (me && sd.first)) {
+      const p = me ? 1 : easeOut(d / 0.25); g.save(); g.globalAlpha = p; g.translate(0, (1 - p) * 18);
+      rr(bx, y, l.w, l.h, 26); g.fillStyle = me ? BLUE : '#eef2f9'; g.fill(); g.fillStyle = me ? '#fff' : INK; font(650, fs); g.textBaseline = 'middle';
+      let left = me ? Math.floor(clamp(d / Math.min(1.1, gapAt(sd, 0) * 0.55), 0, 1) * l.lines.join('').length) : 1e9;
+      l.lines.forEach((s, i) => { g.fillText(s.slice(0, Math.max(0, left)), bx + 30, y + 19 + fs * 1.32 * (i + 0.5)); left -= s.length; });
+      g.restore();
+    }
+    y += l.h + 20;
+  });
+}
+function screenTerminal(sd, t) {
+  const lines = sd.items.slice(0, 7), x = WIN.x + 40, w = WIN.w - 80; let fs = 34, rows;
+  for (; ; fs -= 2) { font(600, fs, MONO); rows = lines.map((l) => wrap(l, w)); if (fs <= 20 || rows.flat().length * fs * 1.6 <= WIN.h - WIN.bar - 50) break; }
+  let y = WIN.y + WIN.bar + 26 + fs * 0.8;
+  rows.forEach((ls, k) => {
+    const d = t - sd.at[k], cmd = lines[k].startsWith('$'); if (d < 0) return;
+    let left = cmd ? Math.floor(clamp(d / Math.min(1.1, gapAt(sd, k) * 0.7), 0, 1) * ls.join('').length) : 1e9;
+    font(600, fs, MONO); g.textBaseline = 'middle';
+    ls.forEach((s) => { const sh = s.slice(0, Math.max(0, left)); left -= s.length; g.fillStyle = cmd ? '#7ef0b8' : '#d5deee'; g.fillText(sh, x, y); if (cmd && left < 0 && sh) caret(x + g.measureText(sh).width, y, fs, t, '#7ef0b8'); y += fs * 1.6; });
+  });
+}
+function demo(sd, t) {
+  const k = sd.first ? 1 : easeOut(t / 0.35), z = 1 + 0.025 * clamp(t / sd.dur, 0, 1), cx = W / 2, cy = WIN.y + WIN.h / 2;
+  g.save(); g.globalAlpha = k; g.translate(cx, cy + (1 - k) * 50); g.scale(z, z); g.translate(-cx, -cy);
+  g.save(); win(sd, t, sd.screen === 'terminal');
+  ({ form: screenForm, chat: screenChat, terminal: screenTerminal }[sd.screen] || screenList)(sd, t);
+  g.restore(); g.restore();
+}
+
+// ---------------- thẻ ý / các bước / so sánh / câu hỏi / kết ----------------
+function cards(sd, t) {
+  const steps = sd.kind === 'diagram', items = sd.items.slice(0, 5), n = items.length, top = 490, avail = 636, gap = steps ? 34 : 20, h = Math.min(170, (avail - gap * (n - 1)) / n);
+  items.forEach((it, k) => {
+    const p = back((t - sd.at[k]) / 0.35); if (p <= 0.01) return;
+    const y = top + k * (h + gap), cy = y + h / 2, last = steps && k === n - 1;
+    g.save(); g.translate(W / 2, cy); g.scale(p, p); g.translate(-W / 2, -cy);
+    g.shadowColor = 'rgba(30,55,110,0.18)'; g.shadowBlur = 30; g.shadowOffsetY = 10; rr(60, y, 960, h, 24); g.fillStyle = last ? BLUE : '#fff'; g.fill(); g.shadowColor = 'transparent';
+    const s = Math.min(84, h - 28); rr(88, cy - s / 2, s, s, 20); g.fillStyle = last ? 'rgba(255,255,255,0.92)' : '#e4ecff'; g.fill();
+    if (icons[sd.idx][k]) g.drawImage(icons[sd.idx][k], 88 + s * 0.2, cy - s * 0.3, s * 0.6, s * 0.6);
+    else { g.fillStyle = BLUE; g.textAlign = 'center'; g.textBaseline = 'middle'; font(900, s * 0.52); g.fillText(k + 1, 88 + s / 2, cy + 2); }
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = last ? '#fff' : INK;
+    let fs = 44, ls; for (; ; fs -= 2) { font(750, fs); ls = wrap(it, 960 - s - 90); if (fs <= 24 || (ls.length <= 2 && ls.length * fs * 1.2 <= h - 16)) break; }
+    ls.forEach((l, i) => g.fillText(l, 88 + s + 28, cy + 2 + (i - (ls.length - 1) / 2) * fs * 1.2)); g.restore();
+    if (k && steps) { g.save(); g.globalAlpha = clamp(p, 0, 1); g.fillStyle = BLUE; g.beginPath(); g.moveTo(W / 2 - 18, y - 27); g.lineTo(W / 2 + 18, y - 27); g.lineTo(W / 2, y - 6); g.fill(); g.restore(); }
+  });
+}
+function compare(sd, t) {
+  const rows = sd.items.slice(0, 5).map((r) => r.split('|').map((x) => x.trim())), n = rows.length, h = Math.min(150, 636 / n);
+  rows.forEach((r, k) => { const p = easeOut((t - sd.at[k]) / 0.3); if (p <= 0) return;
+    [0, 1].forEach((c) => { const x = 60 + c * 490, y = 490 + k * h, head = !k; g.save(); g.globalAlpha = p; g.translate(0, (1 - p) * 20);
+      rr(x, y, 470, h - 16, 20); g.fillStyle = head ? (c ? BLUE : '#475467') : c ? '#e4ecff' : '#fff'; g.fill(); g.fillStyle = head ? '#fff' : INK; g.textAlign = 'center'; g.textBaseline = 'middle';
+      let fs = head ? 42 : 36, ls; for (; ; fs -= 2) { font(head ? 900 : 700, fs); ls = wrap(r[c] || '', 430); if (fs <= 22 || ls.length * fs * 1.2 <= h - 28) break; }
+      ls.forEach((l, i) => g.fillText(l, x + 235, y + (h - 16) / 2 + 2 + (i - (ls.length - 1) / 2) * fs * 1.2)); g.restore(); }); });
+}
+function big(sd, t) { // câu hỏi, kết, cảnh chỉ có chữ
+  const p = sd.first ? 1 : back(t / 0.4), outro = sd.kind === 'outro'; if (p <= 0) return;
+  let fs = 88, ls; const txt = sd.text.replace('|', ' ');
+  for (; ; fs -= 4) { font(900, fs); ls = wrap(txt, 840); if (fs <= 48 || ls.length <= 4) break; }
+  const lh = fs * 1.2, h = ls.length * lh + 110, y = 640 - h / 2 + (outro ? -30 : 60);
+  g.save(); g.translate(W / 2, y + h / 2); g.scale(p, p); g.translate(-W / 2, -(y + h / 2));
+  g.shadowColor = 'rgba(30,55,110,0.22)'; g.shadowBlur = 50; g.shadowOffsetY = 16; rr(60, y, 960, h, 44); g.fillStyle = '#fff'; g.fill(); g.shadowColor = 'transparent';
+  g.fillStyle = INK; g.textAlign = 'center'; g.textBaseline = 'middle'; ls.forEach((l, i) => g.fillText(l, W / 2, y + 57 + lh * (i + 0.5))); g.restore();
+  if (outro) { const b = back((t - 0.5) / 0.4); if (b > 0) { const cy = y + h + 110; g.save(); g.translate(W / 2, cy); g.scale(b, b); rr(-210, -56, 420, 112, 56); g.fillStyle = BLUE; g.fill(); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; font(900, 52); g.fillText('Follow', 0, 3); g.restore(); } }
+}
+function handle() { if (!spec.handle) return; font(700, 30); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(16,24,40,0.5)'; g.fillText(spec.handle, W / 2, 130); }
+
+const icons = {};
+for (const sd of spec.scenes) icons[sd.idx] = await Promise.all((sd.icons || []).map((s) => (s ? img(s).catch(() => null) : null)));
+
+for (const sd of spec.scenes) {
+  for (let f = 0; f < sd.frames; f++) {
+    const t = f / FPS;
+    background(t + sd.idx * 3); handle();
+    if (sd.kind === 'demo') { header(sd, t); demo(sd, t); }
+    else if (sd.kind === 'compare' && sd.items.length) { header(sd, t); compare(sd, t); }
+    else if ((sd.kind === 'bullets' || sd.kind === 'diagram') && sd.items.length) { header(sd, t); cards(sd, t); }
+    else big(sd, t);
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.97));
+    await post(`/frame/${sd.idx}/${f}`, blob);
+  }
+}
+await post('/done', '');
+</script>
+</body>
+</html>

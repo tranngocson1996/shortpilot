@@ -127,6 +127,19 @@ fn pick(ideas: Vec<Idea>, n: usize) -> Vec<Idea> {
     out
 }
 
+/// Có làm video "công cụ AI mới" thì nhắc AI chọn đủ tin về công cụ / tính năng dùng được ngay
+fn tool_hint(hint: &str, tools: usize) -> String {
+    if tools == 0 {
+        return hint.to_string();
+    }
+    let need = format!("ít nhất {} tin về công cụ hoặc tính năng AI mới mà người xem dùng được ngay (đặt template = ai_tool)", tools + 1);
+    if hint.trim().is_empty() {
+        need
+    } else {
+        format!("{}; {need}", hint.trim())
+    }
+}
+
 /// Ghép ý tưởng với thể loại theo số lượng: repo cho review repo, tin khác cho các thể loại còn lại;
 /// xếp xen kẽ (vòng tròn) các thể loại
 fn assign(ideas: Vec<Idea>, mix: &[(String, usize)]) -> Vec<(Idea, String)> {
@@ -134,6 +147,7 @@ fn assign(ideas: Vec<Idea>, mix: &[(String, usize)]) -> Vec<(Idea, String)> {
         ideas.into_iter().partition(|i| i.template == "repo_review");
     repos.reverse();
     news.reverse();
+    let has_tool = mix.iter().any(|(t, n)| t == "ai_tool" && *n > 0);
     let mut left: Vec<(String, usize)> = mix.to_vec();
     let mut out = vec![];
     loop {
@@ -147,7 +161,12 @@ fn assign(ideas: Vec<Idea>, mix: &[(String, usize)]) -> Vec<(Idea, String)> {
             } else {
                 &mut news
             };
-            if let Some(i) = pool.pop() {
+            // công cụ AI: ưu tiên tin đúng là công cụ; các thể loại khác nhường tin đó lại
+            let at = pool
+                .iter()
+                .rposition(|i| !has_tool || (i.template == "ai_tool") == (t == "ai_tool"))
+                .or(pool.len().checked_sub(1));
+            if let Some(i) = at.map(|k| pool.remove(k)) {
                 out.push((i, t.clone()));
                 *n -= 1;
                 any = true;
@@ -183,7 +202,10 @@ impl Engine {
         let lang = if ap.language == "en" { "en" } else { "vi" };
         let seen: HashSet<String> = load_seen(&self.data_dir).into_keys().collect();
         tracing::info!("Tự động: quét nguồn (bỏ {} tin đã làm)", seen.len());
-        let list = self.find_ideas_excluding(lang, &ap.hint, &seen).await?;
+        let tools = if ap.news_template == "ai_tool" { 4 } else { 0 };
+        let list = self
+            .find_ideas_excluding(lang, &tool_hint(&ap.hint, tools), &seen)
+            .await?;
         let chosen = pick(list.ideas, count.unwrap_or(ap.per_run).clamp(1, 10));
         let mut out = vec![];
         for idea in chosen {
@@ -230,6 +252,11 @@ impl Engine {
             .filter(|(t, _)| t != "repo_review")
             .map(|(_, n)| n)
             .sum();
+        let tools: usize = mix
+            .iter()
+            .filter(|(t, _)| t == "ai_tool")
+            .map(|(_, n)| n)
+            .sum();
         if repos + others == 0 {
             anyhow::bail!("Chưa chọn số video nào");
         }
@@ -246,7 +273,12 @@ impl Engine {
             seen.len()
         );
         let list = self
-            .find_ideas_mix(lang, &ap.hint, &seen, Some((repos, others)))
+            .find_ideas_mix(
+                lang,
+                &tool_hint(&ap.hint, tools),
+                &seen,
+                Some((repos, others)),
+            )
             .await?;
         let plan = assign(list.ideas, &mix);
         if plan.len() < repos + others {
@@ -378,6 +410,24 @@ mod tests {
         let p: Vec<String> = pick(v, 3).into_iter().map(|i| i.title).collect();
         assert_eq!(p, vec!["r1", "n1", "r2"]);
         assert_eq!(pick(vec![idea("n1", "it_news")], 2).len(), 1);
+    }
+
+    #[test]
+    fn tool_ideas_go_to_tool_videos() {
+        let v = vec![
+            idea("n1", "it_news"),
+            idea("t1", "ai_tool"),
+            idea("n2", "it_news"),
+        ];
+        let got: Vec<(String, String)> = assign(v, &[("it_news".into(), 1), ("ai_tool".into(), 2)])
+            .into_iter()
+            .map(|(i, t)| (i.title, t))
+            .collect();
+        let want = [("n1", "it_news"), ("t1", "ai_tool"), ("n2", "ai_tool")];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
+        // lô không có video công cụ thì giữ nguyên thứ tự AI chọn
+        let v = vec![idea("t1", "ai_tool"), idea("n1", "it_news")];
+        assert_eq!(assign(v, &[("it_news".into(), 1)])[0].0.title, "t1");
     }
 
     #[test]

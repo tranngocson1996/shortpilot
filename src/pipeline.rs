@@ -119,6 +119,23 @@ impl Engine {
         );
         tracing::info!("Đang viết kịch bản: {}", p.topic);
         let mut topic_ai = topic.to_string();
+        if template == "ai_tool" {
+            // dán link giới thiệu công cụ: đọc trang đó để AI có thông tin thật (tin hot thì đã kèm bài báo)
+            let link = topic
+                .split_whitespace()
+                .find(|w| w.starts_with("http://") || w.starts_with("https://"));
+            if let (Some(u), false) = (link, topic.contains("Nội dung bài báo:")) {
+                let text = crate::sources::article_text(&self.http, u, 4000).await;
+                if text.is_empty() {
+                    tracing::warn!("Không đọc được nội dung ở {u}, AI chỉ dựa vào chủ đề bạn viết");
+                } else {
+                    topic_ai += &format!("\n\nNội dung bài báo:\n{text}");
+                }
+            }
+            // để "Viết lại" vẫn có nguồn
+            std::fs::create_dir_all(p.dir(&self.data_dir))?;
+            std::fs::write(p.dir(&self.data_dir).join("topic_ai.txt"), &topic_ai)?;
+        }
         if template == "repo_review" {
             let r = crate::repo::parse_repo(topic).context(
                 "Thể loại review repo cần link GitHub, ví dụ https://github.com/owner/repo",
@@ -626,7 +643,10 @@ impl Engine {
                 ..look
             }
         } else {
-            look
+            Look {
+                accent: scene::readable_accent(&look.accent, &look.bg_from),
+                ..look
+            }
         };
         // icon minh hoạ (logo công nghệ / biểu tượng)
         let names: Vec<String> = sc.scenes.iter().flat_map(|x| x.icons.clone()).collect();
@@ -642,6 +662,9 @@ impl Engine {
         let mut seg_files: Vec<PathBuf> = vec![];
         let mut toon_scenes: Vec<serde_json::Value> = vec![];
         let mut repo_scenes: Vec<serde_json::Value> = vec![];
+        // công cụ AI mới: mọi cảnh dựng bằng trang demo.html cho cùng một kiểu nền sáng
+        let tool_style = p.template == "ai_tool";
+        let mut demo_scenes: Vec<serde_json::Value> = vec![];
         let (mut use_no, mut seen_card, mut card_no) = (0, false, 0usize);
         for (i, scn) in sc.scenes.iter().enumerate() {
             tracing::info!("Dựng cảnh {}/{n} ({})", i + 1, scn.kind);
@@ -655,6 +678,35 @@ impl Engine {
             }
             if scn.kind == "outro" {
                 events.push((start + 0.15, Sfx::Ding));
+            }
+            if scn.kind == "demo"
+                || (tool_style
+                    && matches!(
+                        scn.kind.as_str(),
+                        "bullets" | "diagram" | "compare" | "ask" | "outro" | "stock" | "hook"
+                    ))
+            {
+                let at = demo_times(scn, d, i == 0);
+                if scn.kind == "ask" {
+                    events.push((start + 0.1, Sfx::Pop));
+                }
+                let sound = if scn.kind == "demo" && scn.setting != "chat" {
+                    Sfx::Click
+                } else {
+                    Sfx::Pop
+                };
+                events.extend(at.iter().map(|t| (start + t, sound)));
+                let ic: Vec<Option<String>> = scn
+                    .icons
+                    .iter()
+                    .map(|nm| icons.get(&crate::icons::norm(nm)).cloned())
+                    .collect();
+                demo_scenes.push(serde_json::json!({
+                    "idx": i, "kind": scn.kind, "frames": ((d + extra) * FPS as f64).ceil() as u64, "dur": d + extra,
+                    "text": scn.text, "items": scn.items, "focus": scn.focus, "screen": scn.setting, "icons": ic, "at": at, "first": i == 0,
+                }));
+                seg_files.push(seg);
+                continue;
             }
             if matches!(
                 scn.kind.as_str(),
@@ -727,6 +779,22 @@ impl Engine {
             ))
             .await?;
             seg_files.push(seg);
+        }
+        if !demo_scenes.is_empty() {
+            let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
+                "Cảnh demo cần trình duyệt Chrome hoặc Edge (Windows có sẵn Edge). Cài Chrome/Edge hoặc chọn đường dẫn trong Cài đặt",
+            )?;
+            let tag = sc
+                .hashtags
+                .first()
+                .map(|h| h.trim_start_matches('#').to_string())
+                .unwrap_or_default();
+            let spec = serde_json::json!({"page": "demo.html", "fps": FPS, "lang": p.language, "handle": look.handle, "tag": tag, "scenes": demo_scenes});
+            crate::toon::render_frames(&browser, &spec, &work).await?;
+            for ds in &demo_scenes {
+                let i = ds["idx"].as_u64().unwrap_or(0) as usize;
+                crate::toon::encode_scene(&ff, &work, i, &seg_files[i]).await?;
+            }
         }
         if !repo_scenes.is_empty() {
             let browser = crate::toon::find_browser(&self.cfg.tools.browser).context(
@@ -888,6 +956,24 @@ impl Engine {
         tracing::info!("Xong: {}", out.display());
         Ok((total, hook_end))
     }
+}
+
+/// Mốc thời gian (giây, tính từ đầu cảnh) của từng thao tác trong cảnh demo: trang demo.html vẽ con trỏ
+/// bấm đúng lúc này và tiếng click cũng phát đúng lúc này.
+fn demo_times(sc: &script::Scene, dur: f64, first: bool) -> Vec<f64> {
+    let form = sc.kind == "demo" && sc.setting == "form";
+    let cap = match (sc.kind.as_str(), sc.setting.as_str()) {
+        ("demo", "form" | "chat") => 4,
+        ("demo", "terminal") => 7,
+        ("demo" | "bullets" | "diagram" | "compare", _) => 5,
+        _ => return vec![],
+    };
+    // form có thêm 1 lần bấm nút ở cuối
+    let n = sc.items.len().min(cap) + form as usize;
+    // cảnh mở đầu phải động đậy ngay
+    let begin = if first { 0.35 } else { 0.6 };
+    let step = ((dur - begin - 0.7) / n.max(1) as f64).clamp(0.25, 1.7);
+    (0..n).map(|k| begin + k as f64 * step).collect()
 }
 
 /// Ghép 3 đoạn hook (A, B, C) thành 1 video so sánh, có nhãn to ở trên

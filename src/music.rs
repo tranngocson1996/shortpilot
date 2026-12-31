@@ -200,7 +200,7 @@ fn guess_mood(template: &str, sc: &Script) -> &'static str {
     match template {
         "it_news" => "news",
         "it_mistake" | "stick_story" => "funny",
-        "it_tips" | "toon3d" => "upbeat",
+        "it_tips" | "toon3d" | "ai_tool" => "upbeat",
         _ => "tech",
     }
 }

@@ -73,7 +73,8 @@ pub struct Scene {
     #[serde(default)]
     pub actors: Vec<Actor>,
     /// Bối cảnh 3D (cảnh "toon"): office | home | street | classroom | server_room | space | park | stage | globe
-    #[serde(default)]
+    /// Cảnh "demo": kiểu màn hình form | list | chat | terminal (AI trả về dưới tên "demo_screen")
+    #[serde(default, alias = "demo_screen")]
     pub setting: String,
     /// Kiểu camera 3D: dolly | orbit | pan | close | wide
     #[serde(default)]
@@ -116,7 +117,10 @@ pub struct Actor {
     pub say: String,
 }
 
-pub const SCENE_KINDS: [&str; 14] = [
+/// Kiểu màn hình của cảnh "demo"
+pub const SCREENS: [&str; 4] = ["form", "list", "chat", "terminal"];
+
+pub const SCENE_KINDS: [&str; 15] = [
     "hook",
     "bullets",
     "diagram",
@@ -129,6 +133,7 @@ pub const SCENE_KINDS: [&str; 14] = [
     "repo_intro",
     "readme",
     "usecase",
+    "demo",
     "ask",
     "outro",
 ];
@@ -202,6 +207,10 @@ const KIND_DOC: &[(&str, &str)] = &[
         r#""usecase": một cách áp dụng thực tế. text = tiêu đề 2 phần ngăn bởi "|" (KHÔNG emoji), ví dụ "Nghiên cứu|thị trường"; items = 0–2 dòng ví dụ minh hoạ ngắn; tone khác nhau giữa các cảnh usecase."#,
     ),
     (
+        "demo",
+        r#""demo": cửa sổ app mô phỏng, con trỏ tự thao tác. text = tiêu đề 2 phần ngăn bởi "|", tối đa 6 từ (ví dụ "Tự điền|cả trang bán hàng"); focus = tên app / trang trên thanh cửa sổ (ví dụ "Quản lý sản phẩm"); demo_screen = kiểu màn hình (cảnh không phải demo thì "none"), items theo kiểu đó, không được rỗng: "form" = 2–4 dòng "Tên ô: nội dung được gõ vào"; "list" = 3–5 việc được tích xong lần lượt (có thể viết "Việc: chi tiết"); "chat" = dòng đầu là câu người dùng gõ, 1–3 dòng sau là AI trả lời, mỗi dòng dưới 15 từ; "terminal" = lệnh bắt đầu bằng "$ " và dòng kết quả."#,
+    ),
+    (
         "ask",
         r#""ask": câu hỏi cuối video để kéo bình luận. text = câu hỏi ngắn."#,
     ),
@@ -222,6 +231,8 @@ const K_REPO: &[&str] = &[
     "terminal",
     "outro",
 ];
+
+const K_TOOL: &[&str] = &["demo", "bullets", "diagram", "compare", "ask", "outro"];
 
 const MALE: &str = "vi-VN-NamMinhNeural";
 
@@ -303,6 +314,17 @@ pub fn templates() -> Vec<Template> {
             theme: "dark",
             kinds: K_REPO,
             guide: include_str!("prompts/repo_review.md"),
+        },
+        Template {
+            id: "ai_tool",
+            group: "IT",
+            name: "Công cụ AI mới (demo)",
+            description: "Màn hình mô phỏng có con trỏ tự bấm, tự gõ: cho người xem thấy công cụ làm được việc gì. Dán tin hoặc link giới thiệu công cụ",
+            ready: true,
+            voice: MALE,
+            theme: "light",
+            kinds: K_TOOL,
+            guide: include_str!("prompts/ai_tool.md"),
         },
         Template {
             id: "aff_review",
@@ -413,6 +435,17 @@ fn schema(kinds: &[&str]) -> Value {
         );
         props.insert("camera".into(), json!({"type": "string", "enum": CAMERAS}));
     }
+    if has("demo") {
+        // các trường được sinh theo thứ tự chữ cái: tên này đứng trước "items" để AI chọn kiểu màn hình
+        // rồi mới viết nội dung cho đúng kiểu
+        let mut screens = SCREENS.to_vec();
+        screens.push("none");
+        props.insert(
+            "demo_screen".into(),
+            json!({"type": "string", "enum": screens}),
+        );
+        props.insert("focus".into(), s.clone());
+    }
     if has("readme") || has("repo_intro") {
         props.insert("focus".into(), s.clone());
         props.insert("tone".into(), json!({"type": "string", "enum": TONES}));
@@ -512,7 +545,8 @@ pub async fn write(
         match problems(&script, &t, seconds) {
             None => {
                 let mut script = script;
-                fill_hooks(llm, cfg, &mut script, lang).await;
+                fill_demos(llm, cfg, &t, &mut script, topic, lang).await;
+                fill_hooks(llm, cfg, &t, &mut script, lang).await;
                 // hook A làm cảnh mở đầu
                 let script = if script.hooks.is_empty() {
                     script
@@ -530,7 +564,8 @@ pub async fn write(
     }
     let (mut script, provider) =
         last.ok_or_else(|| anyhow::anyhow!("AI không viết được kịch bản"))?;
-    fill_hooks(llm, cfg, &mut script, lang).await;
+    fill_demos(llm, cfg, &t, &mut script, topic, lang).await;
+    fill_hooks(llm, cfg, &t, &mut script, lang).await;
     let script = if script.hooks.is_empty() {
         script
     } else {
@@ -558,7 +593,7 @@ fn clean_hooks(s: &mut Script) {
 }
 
 /// Viết riêng 3 hook (lượt gọi nhỏ, model nhỏ làm tốt hơn) cho các kiểu còn thiếu
-async fn fill_hooks(llm: &Llm, cfg: &Config, s: &mut Script, lang: &str) {
+async fn fill_hooks(llm: &Llm, cfg: &Config, t: &Template, s: &mut Script, lang: &str) {
     for _ in 0..2 {
         clean_hooks(s);
         if s.hooks.len() >= 3 {
@@ -583,6 +618,17 @@ async fn fill_hooks(llm: &Llm, cfg: &Config, s: &mut Script, lang: &str) {
              - style \"problem\": \"Nếu bạn từng [nỗi đau người xem]…, xem / nghe chuyện này.\"\n\
              text = chữ lớn trên màn hình, dưới 8 từ."
         );
+        let system = if t.id == "ai_tool" {
+            format!(
+                "Bạn viết câu mở đầu (hook) cho video ngắn giới thiệu công cụ AI, bằng {language}. Viết đúng 3 hook, mỗi hook dưới 15 từ, có tên công cụ, chỉ nói điều có trong nội dung video, không đặt lời cho ai:\n\
+                 - style \"quote\": tên công cụ + việc nó làm được cho người xem.\n\
+                 - style \"moment\": một việc chán phải làm tay, rồi công cụ làm thay.\n\
+                 - style \"problem\": \"Nếu bạn vẫn đang [việc làm tay], xem [tên công cụ] làm thử.\"\n\
+                 text = chữ lớn trên màn hình, dưới 6 từ."
+            )
+        } else {
+            system
+        };
         let user = format!("Tiêu đề video: {}\nNội dung mở đầu: {}", s.title, ctx);
         let schema = json!({"type": "object", "additionalProperties": false, "required": ["hooks"], "properties": {"hooks": {"type": "array", "items": {
             "type": "object", "additionalProperties": false, "required": ["style", "text", "narration"],
@@ -619,6 +665,145 @@ async fn fill_hooks(llm: &Llm, cfg: &Config, s: &mut Script, lang: &str) {
             .sort_by_key(|h| HOOK_STYLES.iter().position(|x| *x == h.style).unwrap_or(9));
     }
     clean_hooks(s);
+}
+
+/// AI hay chọn "chat" nhưng viết toàn "Tên ô: nội dung" → đó là form
+fn real_screen<'a>(setting: &'a str, items: &[String]) -> &'a str {
+    let field = |i: &String| {
+        i.split_once(':')
+            .is_some_and(|(a, b)| a.split_whitespace().count() <= 4 && !b.trim().is_empty())
+    };
+    if setting == "chat" && items.len() >= 2 && items.iter().all(field) {
+        "form"
+    } else {
+        setting
+    }
+}
+
+/// Nội dung có hợp kiểu màn hình không: form cần "Tên ô: …", chat cần ít nhất 2 câu, terminal cần lệnh
+fn screen_fits(setting: &str, items: &[String]) -> bool {
+    match setting {
+        "form" => items.iter().filter(|i| i.contains(':')).count() >= 2,
+        "chat" => items.len() >= 2,
+        "terminal" => items.iter().any(|i| i.trim_start().starts_with('$')),
+        _ => items.len() >= 3,
+    }
+}
+
+/// Thể loại "công cụ AI mới": nhờ AI viết riêng nội dung màn hình cho các cảnh demo
+/// (lượt gọi nhỏ, model nhỏ làm tốt hơn là vừa viết lời đọc vừa nghĩ màn hình)
+async fn fill_demos(
+    llm: &Llm,
+    cfg: &Config,
+    t: &Template,
+    s: &mut Script,
+    topic: &str,
+    lang: &str,
+) {
+    if t.id != "ai_tool" {
+        return;
+    }
+    // cảnh mở đầu luôn là demo; cảnh demo thiếu nội dung đã bị đổi thành "stock" thì trả lại
+    for (i, x) in s.scenes.iter_mut().enumerate() {
+        if (i == 0 && x.kind != "outro") || x.kind == "stock" || x.kind == "hook" {
+            if x.kind != "demo" {
+                x.setting = "list".into();
+            }
+            x.kind = "demo".into();
+        }
+    }
+    // ít nhất 3 cảnh demo: đổi các cảnh gạch đầu dòng sớm nhất, chừa lại 1 cảnh (thường là lưu ý)
+    let mut demos = s.scenes.iter().filter(|x| x.kind == "demo").count();
+    let mut plain = s.scenes.iter().filter(|x| x.kind == "bullets").count();
+    for x in &mut s.scenes {
+        if demos < 3 && plain > 1 && x.kind == "bullets" {
+            x.kind = "demo".into();
+            x.setting = "list".into();
+            demos += 1;
+            plain -= 1;
+        }
+    }
+    let weak: Vec<usize> = s
+        .scenes
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.kind == "demo" && x.setting != "terminal")
+        .map(|(i, _)| i)
+        .collect();
+    if weak.is_empty() {
+        return;
+    }
+    let language = if lang == "en" {
+        "English (US)"
+    } else {
+        "tiếng Việt"
+    };
+    let system = format!(
+        "Bạn thiết kế màn hình minh hoạ cho video giới thiệu công cụ AI. Với mỗi cảnh, viết nội dung hiện trên màn hình khi công cụ đang làm đúng việc mà lời đọc nói, bằng {language}. Viết như dữ liệu thật đang được xử lý, KHÔNG ghi tên tính năng, không bịa giá hay số liệu của công cụ.\n\
+         demo_screen và items (mỗi dòng dưới 12 từ):\n\
+         - \"form\": 3 dòng \"Tên ô: nội dung\", ví dụ \"Người nhận: chị Lan, phòng kế toán\".\n\
+         - \"chat\": dòng đầu là câu người dùng nhờ, 2 dòng sau là AI trả lời kết quả cụ thể.\n\
+         - \"list\": 3–4 việc \"Việc: chi tiết\", ví dụ \"Lọc hoá đơn: 5 file\".\n\
+         Cảnh đầu dùng form hoặc chat. Hai cảnh liền nhau không cùng demo_screen. focus = tên cửa sổ, dưới 4 từ, ví dụ \"Soạn email\". scene = số thứ tự cảnh."
+    );
+    let list: String = weak
+        .iter()
+        .map(|i| format!("Cảnh {i}: {}\n", s.scenes[*i].narration))
+        .collect();
+    let user = format!(
+        "Video: {}\nNguồn: {}\n\n{list}",
+        s.title,
+        crate::sources::truncate(topic, 1200)
+    );
+    let schema = json!({"type": "object", "additionalProperties": false, "required": ["screens"], "properties": {"screens": {"type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["demo_screen", "focus", "items", "scene"],
+        "properties": {"demo_screen": {"type": "string", "enum": ["form", "chat", "list"]}, "focus": {"type": "string"}, "items": {"type": "array", "items": {"type": "string"}}, "scene": {"type": "integer"}}}}}});
+    match llm
+        .ask_json(Ask {
+            model: &cfg.models.writer,
+            system: &system,
+            user,
+            effort: "low",
+            schema: Some(schema),
+            tools: None,
+        })
+        .await
+    {
+        Ok((v, _)) => apply_screens(s, &weak, &v),
+        Err(e) => tracing::warn!("Không viết được nội dung màn hình demo: {e:#}"),
+    }
+    // vẫn trống thì hiện chữ lớn thay vì cửa sổ rỗng
+    for x in &mut s.scenes {
+        if x.kind == "demo" && x.items.is_empty() {
+            x.kind = "stock".into();
+        }
+    }
+}
+
+/// Nhận nội dung màn hình AI viết riêng; chỉ thay cảnh được hỏi và chỉ khi nội dung hợp kiểu màn hình
+fn apply_screens(s: &mut Script, weak: &[usize], v: &Value) {
+    for x in v["screens"].as_array().into_iter().flatten() {
+        let i = x["scene"].as_u64().unwrap_or(u64::MAX) as usize;
+        let set = x["demo_screen"].as_str().unwrap_or("");
+        let items: Vec<String> = x["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|y| y.as_str())
+            .map(|y| y.trim().to_string())
+            .filter(|y| !y.is_empty())
+            .collect();
+        let set = real_screen(set, &items);
+        if !weak.contains(&i) || !SCREENS.contains(&set) || !screen_fits(set, &items) {
+            continue;
+        }
+        let sc = &mut s.scenes[i];
+        sc.setting = set.into();
+        sc.items = items;
+        if let Some(f) = x["focus"].as_str().filter(|f| !f.trim().is_empty()) {
+            sc.focus = f.trim().to_string();
+        }
+    }
 }
 
 /// Cụm từ sáo hay gặp trong lời văn AI (nhiều cụm trong 1 kịch bản → bắt viết lại)
@@ -737,7 +922,7 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
         // dấu "|" (tiêu đề 2 màu) chỉ các cảnh review repo hiểu, cảnh khác sẽ in nguyên ra màn hình
         if !matches!(
             sc.kind.as_str(),
-            "repo_intro" | "readme" | "usecase" | "outro"
+            "repo_intro" | "readme" | "usecase" | "demo" | "outro"
         ) {
             if let Some((a, _)) = sc.text.split_once('|') {
                 sc.text = a.trim().to_string();
@@ -751,6 +936,19 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             .collect();
         sc.actors.truncate(2);
         sc.setting = sc.setting.trim().to_lowercase().replace(' ', "_");
+        if sc.kind == "demo" {
+            sc.items.retain(|i| !i.trim().is_empty());
+            if sc.items.is_empty() {
+                sc.kind = "stock".into();
+            } else if !SCREENS.contains(&sc.setting.as_str()) {
+                sc.setting = "list".into();
+            }
+            sc.setting = real_screen(&sc.setting, &sc.items).to_string();
+            // nội dung không hợp kiểu màn hình (form thiếu "Tên ô: …", terminal không có lệnh) → danh sách
+            if !screen_fits(&sc.setting, &sc.items) {
+                sc.setting = "list".into();
+            }
+        }
         if sc.kind == "toon" && !SETTINGS.contains(&sc.setting.as_str()) {
             sc.setting = "park".into();
         }
@@ -779,7 +977,7 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
     if let Some(first) = s.scenes.first_mut() {
         if !matches!(
             first.kind.as_str(),
-            "hook" | "code" | "terminal" | "stick" | "toon" | "repo_intro" | "readme"
+            "hook" | "code" | "terminal" | "stick" | "toon" | "repo_intro" | "readme" | "demo"
         ) {
             first.kind = "hook".into();
         }
@@ -968,7 +1166,70 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            14
+            SCENE_KINDS.len()
         );
+    }
+
+    #[test]
+    fn screens_only_replace_when_valid() {
+        let d = |x: &str| Scene {
+            kind: "demo".into(),
+            setting: "list".into(),
+            items: vec![x.into()],
+            ..Default::default()
+        };
+        let mut s = Script {
+            scenes: vec![d("a"), d("b"), d("c")],
+            ..Default::default()
+        };
+        let v = json!({"screens": [
+            {"scene": 0, "demo_screen": "chat", "focus": "Email", "items": ["Tới: chị Lan", "Tiêu đề: Hoá đơn"]},
+            {"scene": 1, "demo_screen": "form", "focus": "", "items": ["không có tên ô"]},
+            {"scene": 2, "demo_screen": "chat", "focus": "", "items": ["hỏi", "đáp"]},
+            {"scene": 9, "demo_screen": "chat", "focus": "", "items": ["hỏi", "đáp"]},
+        ]});
+        apply_screens(&mut s, &[0, 1], &v);
+        assert_eq!(
+            (s.scenes[0].setting.as_str(), s.scenes[0].items.len()),
+            ("form", 2)
+        );
+        assert_eq!(s.scenes[1].items, vec!["b"]); // sai kiểu thì giữ bản cũ
+        assert_eq!(s.scenes[2].items, vec!["c"]); // cảnh không hỏi thì không đụng
+    }
+
+    #[test]
+    fn demo_scene_gets_valid_screen() {
+        let demo = |setting: &str, items: &[&str]| Scene {
+            kind: "demo".into(),
+            narration: "Nó tự điền form.".into(),
+            text: "Tự điền|cả trang".into(),
+            setting: setting.into(),
+            items: items.iter().map(|x| x.to_string()).collect(),
+            ..Default::default()
+        };
+        let s = Script {
+            scenes: vec![
+                demo("Form", &["Tên: Áo khoác", "Giá: 450.000đ"]),
+                demo("màn hình lạ", &["a"]),
+                demo("chat", &[" "]),
+                demo("terminal", &["Viết Python", "Mở Chrome"]),
+            ],
+            ..Default::default()
+        };
+        let n = normalize(s, &Config::default(), "vi");
+        assert_eq!(n.scenes[0].kind, "demo");
+        assert_eq!(n.scenes[0].setting, "form");
+        assert_eq!(n.scenes[0].text, "Tự điền|cả trang"); // giữ tiêu đề 2 màu
+        assert_eq!(n.scenes[1].setting, "list");
+        assert_eq!(n.scenes[3].setting, "list"); // terminal mà không có lệnh
+        assert_eq!(n.scenes[2].kind, "stock"); // không có nội dung thì không vẽ màn hình trống
+        let sc = schema(K_TOOL);
+        let set = &sc["properties"]["scenes"]["items"]["properties"]["demo_screen"]["enum"];
+        assert_eq!(set.as_array().unwrap().len(), SCREENS.len() + 1);
+        let x: Scene = serde_json::from_value(
+            json!({"type": "demo", "narration": "a", "demo_screen": "chat"}),
+        )
+        .unwrap();
+        assert_eq!(x.setting, "chat");
     }
 }

@@ -15,9 +15,10 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", demo: "Demo màn hình (con trỏ tự bấm)", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
 const TONES_UI = { "": "Mặc định", red: "Đỏ (vấn đề, cảnh báo)", green: "Xanh lá (điểm tốt)", blue: "Xanh dương", orange: "Cam", purple: "Tím", yellow: "Vàng" };
 const SETTINGS = { office: "Văn phòng", home: "Trong nhà", street: "Đường phố", classroom: "Lớp học (bảng đen)", server_room: "Phòng server", space: "Vũ trụ", park: "Công viên", stage: "Sân khấu", globe: "Địa cầu" };
+const SCREENS = { form: "Điền form", list: "Danh sách việc", chat: "Khung chat", terminal: "Terminal" };
 const CAMERAS = { "": "Tự động", dolly: "Đẩy vào", orbit: "Xoay quanh", pan: "Lia ngang", close: "Cận cảnh", wide: "Toàn cảnh" };
 const POSES = { stand: "Đứng", point: "Chỉ tay", think: "Suy nghĩ", shrug: "Nhún vai", wave: "Vẫy tay", laptop: "Gõ laptop", celebrate: "Ăn mừng", facepalm: "Ôm mặt", run: "Chạy" };
 const MOODS = { neutral: "Bình thường", happy: "Vui", sad: "Buồn", angry: "Giận", surprised: "Ngạc nhiên", confused: "Bối rối" };
@@ -134,7 +135,7 @@ function renderTemplates() {
   const desc = () => {
     const t = TEMPLATES.find((t) => t.id === $("#tpl").value);
     $("#tpl-desc").textContent = t?.description || "";
-    $("#topic").placeholder = t?.id === "repo_review" ? "Dán link repo, ví dụ: https://github.com/opendatalab/MinerU (có thể thêm ghi chú: review cho người mới, nhấn mạnh bảo mật…)" : "Ví dụ: Docker là gì? Giải thích cho người mới bằng ví dụ đời thường";
+    $("#topic").placeholder = t?.id === "repo_review" ? "Dán link repo, ví dụ: https://github.com/opendatalab/MinerU (có thể thêm ghi chú: review cho người mới, nhấn mạnh bảo mật…)" : t?.id === "ai_tool" ? "Dán link hoặc nội dung giới thiệu công cụ, ví dụ: https://… (nói rõ công cụ làm được việc gì)" : "Ví dụ: Docker là gì? Giải thích cho người mới bằng ví dụ đời thường";
     // mỗi thể loại có giọng hợp sẵn (IT: giọng nam), người dùng vẫn đổi được
     const lang = $("#lang").value;
     $("#voice").innerHTML = voiceOptions(BEST[lang] || (lang === "en" ? EN_VOICE : CFG.voice.voice), lang);
@@ -188,7 +189,13 @@ function sceneHtml(sc, i, n) {
        <label>Màu nhấn</label><select data-k="tone">${opt(TONES_UI, sc.tone || "")}</select>
        <div class="muted small" style="margin-top:4px">Tiêu đề 2 màu: viết "Dòng trắng|dòng màu", ví dụ "Agent thường|bị chặn ở đâu?"</div>`
     : "";
+  const demoExtra =
+    k === "demo"
+      ? `<div class="two" style="grid-template-columns:1fr 1fr"><div><label>Kiểu màn hình</label><select data-k="setting">${opt(SCREENS, sc.setting || "list")}</select></div><div><label>Tên trên thanh cửa sổ</label><input type="text" data-k="focus" value="${esc(sc.focus)}" placeholder="Quản lý sản phẩm"></div></div>
+       <div class="muted small" style="margin-top:4px">Tiêu đề 2 màu: viết "Phần đen|phần xanh", ví dụ "Tự điền|cả trang bán hàng"</div>`
+      : "";
   const itemLabel = {
+    demo: 'Nội dung màn hình (mỗi dòng 1 ý). Form: "Tên ô: nội dung" · Chat: dòng đầu là người dùng, sau là AI · Terminal: lệnh bắt đầu bằng "$ "',
     bullets: "Các ý (mỗi dòng 1 ý)",
     terminal: 'Các dòng terminal (lệnh bắt đầu bằng "$ ")',
     diagram: "Các bước (mỗi dòng 1 bước, 2–4 bước)",
@@ -212,9 +219,10 @@ function sceneHtml(sc, i, n) {
     ${extra}
     ${toonExtra}
     ${repoExtra}
+    ${demoExtra}
     ${k === "stick" || k === "toon" ? actorsHtml(sc) : ""}
     ${k === "toon" ? `<label>Chữ trên bảng (chỉ dùng ở bối cảnh Lớp học, mỗi dòng 1 ý)</label><textarea rows="2" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>` : ""}
-    ${["code", "terminal", "outro"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
+    ${["code", "terminal", "demo", "outro"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
     ${k === "hook" || k === "stock" ? `<label>Từ khoá video nền (tiếng Anh, Pexels)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="programmer laptop night">` : ""}
   </div>`;
 }

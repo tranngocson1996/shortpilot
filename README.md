@@ -17,7 +17,7 @@ Chủ đề + thể loại
 
 | Nhóm | Thể loại | Trạng thái |
 |---|---|---|
-| IT | Giải thích khái niệm · Mẹo / lệnh hay · Lỗi hay gặp · Tin công nghệ nhanh | Dùng được |
+| IT | Giải thích khái niệm · Mẹo / lệnh hay · Lỗi hay gặp · Tin công nghệ nhanh · Công cụ AI mới (demo) | Dùng được |
 | Bán hàng | Review sản phẩm affiliate | Giai đoạn 2 |
 | Drama | Phim ngắn | Giai đoạn 3 |
 

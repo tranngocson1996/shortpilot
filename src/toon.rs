@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 
 const PAGE: &str = include_str!("toon/toon.html");
 const REPO_PAGE: &str = include_str!("repo/repo.html");
+const DEMO_PAGE: &str = include_str!("demo/demo.html");
 const THREE_MODULE: &str = include_str!("toon/three.module.min.js");
 const THREE_CORE: &str = include_str!("toon/three.core.min.js");
 
@@ -114,6 +115,11 @@ async fn handle(mut sock: tokio::net::TcpStream, st: Arc<Mutex<State>>) -> Resul
             "200 OK",
             "text/html; charset=utf-8",
             REPO_PAGE.as_bytes().to_vec(),
+        ),
+        ("GET", "/demo.html") => (
+            "200 OK",
+            "text/html; charset=utf-8",
+            DEMO_PAGE.as_bytes().to_vec(),
         ),
         // chỉ nhận readme-<số>.png (không cho đọc file khác)
         ("GET", p)
