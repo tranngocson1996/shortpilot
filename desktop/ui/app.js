@@ -1033,9 +1033,9 @@ async function renderSettings() {
       ${field("Bộ mã hoá", "video.encoder", "select", { options: [["auto", "Tự động (dùng phần cứng nếu có)"], ["libx264", "libx264 (phần mềm, ổn định)"]] })}
     </div>
     <h2>Video nền</h2><div class="card">
-      ${field("Lấy video nền từ Pexels", "stock.enabled", "checkbox")}
+      ${field("Ảnh / video thật cho cảnh", "stock.enabled", "checkbox", { help: "Mỗi cảnh (mở đầu, minh hoạ, gạch đầu dòng, sơ đồ, so sánh) có ảnh thật đúng chủ đề: người, sản phẩm, nơi chốn. Không cần key: ảnh tự do từ Wikipedia / Wikimedia Commons, tên tác giả tự thêm vào mô tả bài đăng. Có Pexels key thì thêm video quay thật." })}
       ${field("Ưu tiên video (thay vì ảnh)", "stock.prefer_video", "checkbox")}
-      ${field("Pexels API key", "secrets.pexels_api_key", "password", { help: "Miễn phí tại pexels.com/api. Không có thì dùng nền tự tạo." })}
+      ${field("Pexels API key", "secrets.pexels_api_key", "password", { help: "Không bắt buộc. Miễn phí tại pexels.com/api (2 phút): có key thì cảnh mở đầu / minh hoạ dùng video quay thật, đẹp hơn ảnh tĩnh." })}
     </div>
     <h2>Nguồn tin hot</h2><div class="card">
       ${field("Google Trends quốc gia", "sources.google_trends_geo", "text", { placeholder: "VN", help: "Mã quốc gia: VN, US, JP… Trống = tắt" })}

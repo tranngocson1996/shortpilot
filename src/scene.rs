@@ -607,7 +607,11 @@ pub fn overlay_frames(
     if sc.kind == "stick" {
         return crate::stick::frames(sc, look, dur, dir, idx, icons);
     }
-    let dim = if has_media {
+    let low = matches!(sc.kind.as_str(), "bullets" | "diagram" | "compare");
+    let dim = if has_media && low {
+        // ảnh đặt ở nửa dưới: phủ tối phần chữ phía trên, để ảnh phía dưới sáng rõ
+        r##"<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.6"/><stop offset="0.5" stop-color="#000" stop-opacity="0.55"/><stop offset="0.68" stop-color="#000" stop-opacity="0.12"/><stop offset="1" stop-color="#000" stop-opacity="0.3"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#dim)"/>"##
+    } else if has_media {
         r##"<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.35"/><stop offset="0.5" stop-color="#000" stop-opacity="0.45"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#dim)"/>"##
     } else {
         ""

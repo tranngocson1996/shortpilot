@@ -77,6 +77,9 @@ pub struct Project {
     pub series: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub episode: Option<u32>,
+    /// Ghi công ảnh thật dùng trong video (giấy phép CC yêu cầu), thêm vào mô tả khi đăng
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

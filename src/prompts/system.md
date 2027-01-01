@@ -39,7 +39,8 @@ Cho video sinh động:
 - Với bullets và diagram: số icons PHẢI bằng số items (mỗi ý / mỗi bước 1 icon riêng, đúng thứ tự).
 - icons: tên logo công nghệ viết thường bằng tiếng Anh (docker, kubernetes, python, javascript, git, github, linux, nginx, postgresql, redis, aws, react…) hoặc biểu tượng chung trong danh sách: {icons}. Chọn icon đúng nghĩa với nội dung, không bịa tên.
 
-Mọi cảnh có keywords = 2–4 từ khoá TIẾNG ANH để tìm video nền trên Pexels (ví dụ "programmer laptop night"). Trường không dùng thì để chuỗi rỗng hoặc mảng rỗng.
+VIDEO PHẢI TRỰC QUAN, ÍT CHỮ: chữ trên màn hình chỉ là từ khoá ngắn, lời đọc mới là chỗ giải thích. Người xem phải THẤY thứ đang được nói tới (người thật, sản phẩm thật, màn hình thật, nơi chốn thật). Cứ 2–3 cảnh nên có 1 cảnh "stock" (ảnh thật toàn màn hình) cho các ý kể chuyện, ví dụ đời thực, nhân vật, sản phẩm.
+keywords = ảnh / video THẬT minh hoạ cảnh, viết TIẾNG ANH: có tên riêng thì ghi đúng tên riêng viết hoa (người, công ty, sản phẩm, địa danh, sự kiện: "Sam Altman", "Tesla Cybertruck", "Nvidia H100", "Hanoi"), không có thì 2–4 từ khoá cụ thể dễ chụp ảnh ("programmer laptop night", "server room", "stock market screen"). Cảnh hook, stock, bullets, diagram, compare đều điền keywords. Trường không dùng thì để chuỗi rỗng hoặc mảng rỗng.
 
 caption: 1–2 câu mô tả cho bài đăng, có câu hỏi kích thích bình luận. hashtags: 4–6 hashtag liên quan, bắt đầu bằng #.
 title: tên video ngắn gọn (dùng làm tiêu đề YouTube Shorts), tối đa 70 ký tự.

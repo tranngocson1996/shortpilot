@@ -193,11 +193,11 @@ Tối đa 1 cảnh hf mỗi video, chọn block hợp nội dung nhất."#,
     ),
     (
         "hook",
-        r#""hook": cảnh mở đầu. text = câu tiêu đề gây tò mò, tối đa 8 từ. icons = [logo/biểu tượng chính của chủ đề]."#,
+        r#""hook": cảnh mở đầu. text = câu tiêu đề gây tò mò, tối đa 8 từ. icons = [logo/biểu tượng chính của chủ đề]. keywords = ảnh thật gây chú ý nhất của chủ đề."#,
     ),
     (
         "bullets",
-        r#""bullets": text = tiêu đề ngắn; items = 2–4 ý, mỗi ý tối đa 6 từ; icons = 1 icon cho mỗi ý (cùng thứ tự)."#,
+        r#""bullets": text = tiêu đề ngắn; items = 2–3 ý, mỗi ý tối đa 5 từ; icons = 1 icon cho mỗi ý (cùng thứ tự). keywords = ảnh thật làm nền."#,
     ),
     (
         "diagram",
@@ -217,7 +217,7 @@ Tối đa 1 cảnh hf mỗi video, chọn block hợp nội dung nhất."#,
     ),
     (
         "stock",
-        r#""stock": cảnh minh hoạ. text = một câu ngắn trên màn hình (tối đa 8 từ). icons = [1 icon minh hoạ]."#,
+        r#""stock": cảnh ẢNH / VIDEO THẬT toàn màn hình (người, sản phẩm, nơi chốn, khoảnh khắc đời thực). text = chú thích rất ngắn (tối đa 6 từ). keywords BẮT BUỘC. icons = [1 icon minh hoạ]."#,
     ),
     (
         "stick",
@@ -466,7 +466,10 @@ fn schema(kinds: &[&str]) -> Value {
     props.insert("text".into(), s.clone());
     props.insert("items".into(), json!({"type": "array", "items": s}));
     props.insert("icons".into(), json!({"type": "array", "items": s}));
-    if has("stock") || has("hook") {
+    if ["stock", "hook", "bullets", "diagram", "compare"]
+        .iter()
+        .any(|k| has(k))
+    {
         props.insert("keywords".into(), s.clone());
     }
     if has("code") {

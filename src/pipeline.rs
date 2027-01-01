@@ -261,6 +261,10 @@ impl Engine {
                         .to_string(),
                 );
                 p.duration = total;
+                p.credits = std::fs::read_to_string(p.dir(&self.data_dir).join("credits.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
                 p.status = "done".into();
                 p.save(&self.data_dir)?;
                 // ảnh bìa để đăng (lỗi thì bỏ qua, lúc đăng sẽ tạo lại)
@@ -601,58 +605,103 @@ impl Engine {
         }
         let total: f64 = durs.iter().sum();
 
-        // 2. Media nền từ Pexels cho cảnh hook / stock
+        // 2. Ảnh / video THẬT cho cảnh minh hoạ: Pexels nếu có key (hook / stock ưu tiên video), không thì
+        //    (hoặc Pexels không có) ảnh thật miễn phí từ Wikipedia / Openverse, kèm ghi công tác giả
         let mut media: Vec<Option<Media>> = vec![None; n];
-        let key = self.cfg.secrets.pexels_api_key.trim();
-        if self.cfg.stock.enabled && !key.is_empty() {
+        let mut credits: Vec<String> = vec![];
+        let key = self.cfg.secrets.pexels_api_key.trim().to_string();
+        // công cụ AI: các cảnh này dựng bằng cửa sổ demo, không dùng nền ảnh
+        let tool_tpl = p.template == "ai_tool";
+        if self.cfg.stock.enabled {
             let px = Pexels {
                 http: &self.http,
-                key,
+                key: &key,
             };
-            let cache_path = work.join("media.json");
-            let mut cache: HashMap<String, String> = std::fs::read_to_string(&cache_path)
+            let cache_path = work.join("media2.json");
+            let mut cache: HashMap<String, (String, String)> = std::fs::read_to_string(&cache_path)
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
             let mut used: HashSet<u64> = HashSet::new();
+            let mut used_urls: HashSet<String> = HashSet::new();
             for (i, scn) in sc.scenes.iter().enumerate() {
-                if !matches!(scn.kind.as_str(), "hook" | "stock") || scn.keywords.trim().is_empty()
+                let kw_owned = scn.keywords.replace('_', " ");
+                let kw = kw_owned.trim();
+                if kw.is_empty()
+                    || tool_tpl
+                    || !matches!(
+                        scn.kind.as_str(),
+                        "hook" | "stock" | "bullets" | "diagram" | "compare"
+                    )
                 {
                     continue;
                 }
-                if let Some(path) = cache
-                    .get(scn.keywords.trim())
-                    .map(PathBuf::from)
-                    .filter(|p| p.exists())
-                {
-                    media[i] = Some(if path.extension().is_some_and(|e| e == "mp4") {
+                let as_media = |path: PathBuf| {
+                    if path.extension().is_some_and(|e| e == "mp4") {
                         Media::Video(path)
                     } else {
                         Media::Image(path)
-                    });
+                    }
+                };
+                if let Some((path, credit)) = cache
+                    .get(kw)
+                    .cloned()
+                    .filter(|(p, _)| std::path::Path::new(p).exists())
+                {
+                    media[i] = Some(as_media(PathBuf::from(path)));
+                    if !credit.is_empty() {
+                        credits.push(credit);
+                    }
                     continue;
                 }
-                tracing::info!("Tìm video nền: {}", scn.keywords);
-                match px
-                    .fetch(&scn.keywords, self.cfg.stock.prefer_video, &work, &mut used)
-                    .await
-                {
-                    Ok(Some(m)) => {
-                        let path = match &m {
-                            Media::Video(p) | Media::Image(p) => p.clone(),
-                        };
-                        cache.insert(
-                            scn.keywords.trim().to_string(),
-                            path.to_string_lossy().to_string(),
-                        );
-                        media[i] = Some(m);
+                let mut got: Option<(Media, String)> = None;
+                if !key.is_empty() {
+                    tracing::info!("Tìm video / ảnh nền (Pexels): {kw}");
+                    let video = self.cfg.stock.prefer_video
+                        && matches!(scn.kind.as_str(), "hook" | "stock");
+                    match px.fetch(kw, video, &work, &mut used).await {
+                        Ok(Some(m)) => got = Some((m, String::new())),
+                        Ok(None) => tracing::warn!("Pexels: không có kết quả cho \"{kw}\""),
+                        Err(e) => tracing::warn!("Pexels lỗi: {e:#}"),
                     }
-                    Ok(None) => tracing::warn!("Pexels: không có kết quả cho \"{}\"", scn.keywords),
-                    Err(e) => tracing::warn!("Pexels lỗi, dùng nền tự tạo: {e:#}"),
+                }
+                if got.is_none() {
+                    tracing::info!("Tìm ảnh thật: {kw}");
+                    if let Some(f) = crate::images::find(
+                        &self.http,
+                        kw,
+                        &work,
+                        &format!("real-{i:02}"),
+                        &mut used_urls,
+                    )
+                    .await
+                    {
+                        got = Some((Media::Image(f.path), f.credit));
+                    } else {
+                        tracing::warn!("Không tìm được ảnh thật cho \"{kw}\"");
+                    }
+                }
+                if let Some((m, credit)) = got {
+                    let path = match &m {
+                        Media::Video(p) | Media::Image(p) => p.clone(),
+                    };
+                    cache.insert(
+                        kw.to_string(),
+                        (path.to_string_lossy().to_string(), credit.clone()),
+                    );
+                    if !credit.is_empty() {
+                        credits.push(credit);
+                    }
+                    media[i] = Some(m);
                 }
             }
             let _ = std::fs::write(&cache_path, serde_json::to_string_pretty(&cache)?);
         }
+        credits.dedup();
+        let _ = std::fs::write(
+            dir.join("credits.json"),
+            serde_json::to_string_pretty(&credits)?,
+        );
 
         // 3. Hình từng cảnh → đoạn video
         let look = Look {
@@ -940,7 +989,19 @@ impl Engine {
                 seg_files.push(seg);
                 continue;
             }
-            let sf = scene::overlay_frames(scn, &look, media[i].is_some(), d, &work, i, &icons)?;
+            // có ảnh thật làm nền (đã phủ tối): chữ sáng như nền tối, kể cả giao diện sáng
+            let dark_look;
+            let lk = if media[i].is_some() && look.paper {
+                dark_look = Look {
+                    paper: false,
+                    accent: scene::readable_accent(&self.cfg.video.accent, "#000000"),
+                    ..look.clone()
+                };
+                &dark_look
+            } else {
+                &look
+            };
+            let sf = scene::overlay_frames(scn, lk, media[i].is_some(), d, &work, i, &icons)?;
             let list = work.join(format!("ov-{i:02}.txt"));
             write_image_list(&list, &sf.frames)?;
             events.extend(sf.events.into_iter().map(|(t, e)| (start + t, e)));
@@ -951,6 +1012,7 @@ impl Engine {
                 d + extra,
                 &seg,
                 i,
+                matches!(scn.kind.as_str(), "bullets" | "diagram" | "compare"),
             ))
             .await?;
             seg_files.push(seg);
@@ -1344,7 +1406,14 @@ fn segment_args(
     d: f64,
     out: &Path,
     idx: usize,
+    photo_low: bool,
 ) -> Vec<String> {
+    // cảnh có chữ / thẻ ở nửa trên (gạch đầu dòng, sơ đồ, so sánh): ảnh đặt thấp xuống cho khỏi đè chữ
+    let py = if photo_low {
+        "max((H-h)/2\\,H-h-60)"
+    } else {
+        "(H-h)/2"
+    };
     let frames = (d * FPS as f64).ceil() as u32;
     // camera chuyển động chậm, đổi kiểu theo từng cảnh: đẩy vào / lùi ra / trôi lên
     let f = frames.max(1);
@@ -1365,8 +1434,8 @@ fn segment_args(
         Some(Media::Video(p)) => (vec![s("-stream_loop"), s("-1"), s("-t"), format!("{d:.3}"), s("-i"), p.to_string_lossy().to_string()], format!("[0:v]{cover},fps={FPS}[bg]")),
         Some(Media::Image(p)) => (
             vec![s("-loop"), s("1"), s("-framerate"), s(FPS), s("-t"), format!("{d:.3}"), s("-i"), p.to_string_lossy().to_string()],
-            // ảnh tĩnh: zoom chậm (Ken Burns) cho đỡ đơ
-            format!("[0:v]{cover},scale=2160:3840:flags=lanczos,zoompan=z='min(1+0.10*on/{frames},1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={FPS}[bg]"),
+            // ảnh tĩnh: hiện TRỌN ảnh (ảnh ngang không bị cắt) trên nền chính ảnh đó làm mờ, zoom chậm (Ken Burns)
+            format!("[0:v]split[a][b];[a]{cover},boxblur=40:3,eq=brightness=-0.08[bb];[b]scale='min(1040,iw*2.2)':'min(1560,ih*2.2)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fg];[bb][fg]overlay=(W-w)/2:{py},scale=2160:3840:flags=lanczos,zoompan=z='min(1+0.08*on/{frames},1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={FPS}[bg]"),
         ),
         None => (vec![s("-loop"), s("1"), s("-framerate"), s(FPS), s("-t"), format!("{d:.3}"), s("-i"), bg.to_string_lossy().to_string()], format!("[0:v]fps={FPS},setsar=1[bg]")),
     };

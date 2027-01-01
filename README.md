@@ -81,6 +81,15 @@ Học từ video viral “7 repo GitHub làm video” (trang dựng `src/list/li
   `brew install cairo pkg-config`. Không cài được thì dùng bản mô phỏng trong `list.html`.
 - Tắt / bật 2 phần trên trong Cài đặt → Video.
 
+## Hình ảnh thật
+
+- Mỗi cảnh mở đầu / minh hoạ / gạch đầu dòng / sơ đồ / so sánh có ảnh thật theo `keywords` AI viết (tên riêng như
+  "Tesla Cybertruck", "Sam Altman" hoặc từ khoá tiếng Anh). Không cần key: ảnh chính bài Wikipedia → Wikimedia Commons →
+  Openverse (chỉ ảnh tự do, cho phép dùng thương mại), lọc ảnh lạc đề theo tên / nhãn ảnh. Có Pexels key thì dùng video
+  quay thật trước.
+- Ảnh ngang hiện trọn trên nền mờ của chính nó; cảnh có chữ thì ảnh đặt nửa dưới. Tên tác giả + giấy phép tự thêm vào
+  mô tả bài đăng (`credits`).
+
 ## Âm thanh và ảnh bìa
 
 - **Bộ âm thanh**: 5 bộ tự tổng hợp bằng ffmpeg (công nghệ, hoạt hình, điện ảnh, nhẹ nhàng, game 8-bit). Mỗi video

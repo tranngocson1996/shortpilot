@@ -39,6 +39,11 @@ fn meta(p: &Project) -> (String, String, Vec<String>) {
     if let Some(r) = &p.repo {
         desc.push_str(&format!("\n\n🔗 {}", r.url));
     }
+    if !p.credits.is_empty() {
+        desc.push_str("\n\n");
+        let list: Vec<String> = p.credits.iter().take(8).cloned().collect();
+        desc.push_str(&list.join("\n"));
+    }
     if !tags.is_empty() {
         desc.push_str("\n\n");
         desc.push_str(&tags.join(" "));

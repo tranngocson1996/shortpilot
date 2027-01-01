@@ -14,6 +14,7 @@ pub mod google_tts;
 pub mod hf;
 pub mod icons;
 pub mod ideas;
+pub mod images;
 pub mod listicle;
 pub mod llm;
 pub mod manim;

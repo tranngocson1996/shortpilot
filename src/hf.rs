@@ -272,16 +272,32 @@ pub fn variables(id: &str, text: &str, items: &[String], lang: &str) -> Value {
             put(&mut m, "appName", if en { "Alerts" } else { "Thông báo" });
         }
         "notes" => {
+            // ô để trống thì block hiện chữ mẫu tiếng Anh: dòng thiếu điền ký tự vô hình (U+200B) cho trống hẳn
+            const BLANK: &str = "\u{200B}";
+            // ít ý (AI viết gọn): tiêu đề là chữ trên màn hình, mọi ý thành dòng ghi chú
+            let (t1, t2, from) = if items.len() >= 4 {
+                (it(0), it(1), 2)
+            } else {
+                (title.clone(), String::new(), 0)
+            };
             put(
                 &mut m,
                 "titleL1",
-                &Some(it(0))
-                    .filter(|x| !x.is_empty())
-                    .unwrap_or(title.clone()),
+                &Some(t1).filter(|x| !x.is_empty()).unwrap_or(title.clone()),
             );
-            put(&mut m, "titleL2", &it(1));
-            for (k, v) in cycle(2, 7).iter().enumerate() {
-                put(&mut m, &format!("noteLine{}", k + 1), v);
+            put(
+                &mut m,
+                "titleL2",
+                &Some(t2).filter(|x| !x.is_empty()).unwrap_or(BLANK.into()),
+            );
+            let lines: Vec<String> = items.iter().skip(from).take(7).cloned().collect();
+            for k in 0..7 {
+                let v = lines
+                    .get(k)
+                    .cloned()
+                    .filter(|x| !x.trim().is_empty())
+                    .unwrap_or(BLANK.into());
+                put(&mut m, &format!("noteLine{}", k + 1), &v);
             }
         }
         _ => {}
