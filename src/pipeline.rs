@@ -698,6 +698,95 @@ impl Engine {
             if scn.kind == "outro" {
                 events.push((start + 0.15, Sfx::Ding));
             }
+            // cảnh HyperFrames: dựng thẳng bằng block của HyperFrames; lỗi thì dựng dạng gạch đầu dòng cho video vẫn ra
+            let mut fallback: Option<script::Scene> = None;
+            if scn.kind == "hf" && self.cfg.video.hyperframes {
+                events.push((start + 0.3, Sfx::Pop));
+                let browser = crate::toon::find_browser(&self.cfg.tools.browser);
+                let r = match &browser {
+                    Some(b) => {
+                        crate::hf::render_block(
+                            &self.http,
+                            &self.data_dir,
+                            &ff,
+                            b,
+                            &scn.setting,
+                            &scn.text,
+                            &scn.items,
+                            &p.language,
+                            d + extra,
+                            &seg,
+                        )
+                        .await
+                    }
+                    None => Err(anyhow::anyhow!("cần Chrome hoặc Edge")),
+                };
+                match r {
+                    Ok(()) => {
+                        seg_files.push(seg);
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!("Cảnh HyperFrames lỗi, dựng dạng gạch đầu dòng: {e:#}");
+                        let mut f = scn.clone();
+                        f.kind = "bullets".into();
+                        f.items = scn
+                            .items
+                            .iter()
+                            .skip(1)
+                            .map(|x| x.split('|').next().unwrap_or("").trim().to_string())
+                            .filter(|x| !x.is_empty())
+                            .take(4)
+                            .collect();
+                        if f.text.trim().is_empty() {
+                            f.text = scn.items.first().cloned().unwrap_or_default();
+                        }
+                        fallback = Some(f);
+                    }
+                }
+            }
+            if scn.kind == "hf" && fallback.is_none() && !self.cfg.video.hyperframes {
+                let mut f = scn.clone();
+                f.kind = "bullets".into();
+                f.items = scn
+                    .items
+                    .iter()
+                    .skip(1)
+                    .map(|x| x.split('|').next().unwrap_or("").trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .take(4)
+                    .collect();
+                fallback = Some(f);
+            }
+            let scn = fallback.as_ref().unwrap_or(scn);
+            // đồ thị / biến hình: Manim thật; lỗi (chưa cài được, Mac thiếu cairo…) thì dùng bản mô phỏng trong list.html
+            if matches!(scn.kind.as_str(), "graph" | "morph") && self.cfg.video.manim {
+                match crate::manim::render_scene(
+                    &self.http,
+                    &self.data_dir,
+                    &ff,
+                    &scn.kind,
+                    &scn.text,
+                    &scn.items,
+                    &scn.setting,
+                    d + extra,
+                    &seg,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        if scn.kind == "morph" {
+                            let gap = (d - 1.2).max(0.9) / scn.items.len().max(1) as f64;
+                            for k in 0..scn.items.len().min(4) {
+                                events.push((start + 0.3 + k as f64 * gap, Sfx::Pop));
+                            }
+                        }
+                        seg_files.push(seg);
+                        continue;
+                    }
+                    Err(e) => tracing::warn!("Manim lỗi, dùng bản mô phỏng: {e:#}"),
+                }
+            }
             if is_list_kind(&scn.kind) {
                 let n = list_repos
                     .iter()

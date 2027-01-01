@@ -15,7 +15,8 @@ let FFMPEG = null;
 let cur = null; // { project, dir, cover }
 let logNext = 0;
 
-const KIND_LABEL = { list_intro: "Top N: mở đầu (lưới logo)", list_item: "Top N: 1 nhịp của repo", list_outro: "Top N: bảng tổng hợp", graph: "Đồ thị tự vẽ (kiểu Manim)", morph: "Hình biến hình (kiểu Manim)", hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", demo: "Demo màn hình (con trỏ tự bấm)", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
+const KIND_LABEL = { hf: "Điện thoại dựng sẵn (HyperFrames)", list_intro: "Top N: mở đầu (lưới logo)", list_item: "Top N: 1 nhịp của repo", list_outro: "Top N: bảng tổng hợp", graph: "Đồ thị tự vẽ (kiểu Manim)", morph: "Hình biến hình (kiểu Manim)", hook: "Mở đầu (hook)", bullets: "Gạch đầu dòng", diagram: "Sơ đồ quy trình", compare: "So sánh A vs B", code: "Code", terminal: "Terminal", stock: "Minh hoạ", stick: "Người que", toon: "Hoạt hình 3D", repo_intro: "Repo: giới thiệu", readme: "Repo: README (zoom + khoanh)", usecase: "Repo: áp dụng 01/02…", demo: "Demo màn hình (con trỏ tự bấm)", ask: "Câu hỏi cuối", outro: "Kết (kêu gọi)" };
+const HF_BLOCKS = { ai_chat: "Hỏi AI trên điện thoại", ai_table: "ChatGPT trả lời bằng bảng", notify: "Thông báo dồn dập", notes: "Ghi chú viết tay" };
 const WIDGETS = { card: "Thẻ repo (ảnh GitHub)", stars: "Số sao đếm tăng", terminal: "Terminal tự gõ lệnh", code: "Code tự gõ", check: "Danh sách tích" };
 const CURVES_UI = { up: "Tăng đều", exp: "Tăng vọt", log: "Tăng nhanh rồi chững", down: "Giảm", wave: "Lên xuống", peak: "Lên đỉnh rồi giảm" };
 const TONES_UI = { "": "Mặc định", red: "Đỏ (vấn đề, cảnh báo)", green: "Xanh lá (điểm tốt)", blue: "Xanh dương", orange: "Cam", purple: "Tím", yellow: "Vàng" };
@@ -204,12 +205,15 @@ function sceneHtml(sc, i, n) {
          <div class="muted small" style="margin-top:4px">Repo: ${esc(sc.focus || "")}</div>`
       : k === "list_intro" || k === "list_outro"
       ? `${accentNote}<div class="muted small" style="margin-top:4px">Danh sách repo lấy tự động theo thứ tự các nhịp bên dưới.</div>`
+      : k === "hf"
+      ? `<label>Block</label><select data-k="setting">${opt(HF_BLOCKS, sc.setting || "ai_chat")}</select>`
       : k === "graph"
       ? `<label>Kiểu đường</label><select data-k="setting">${opt(CURVES_UI, sc.setting || "up")}</select>${accentNote}`
       : k === "morph"
       ? accentNote
       : "";
   const itemLabel = {
+    hf: { ai_chat: "7 dòng: câu hỏi · trả lời 1 · trả lời 2 · câu dẫn · ý 1 · ý 2 · ý 3", ai_table: 'Câu hỏi · câu mở đầu · rồi 4 dòng "Nhu cầu | Nên dùng | Vì sao"', notify: "Tiêu đề thông báo · rồi 4 dòng thông báo", notes: "Tiêu đề dòng 1 · tiêu đề dòng 2 · rồi 7 dòng ghi chú" }[sc.setting || "ai_chat"],
     graph: "Nhãn trục ngang / nhãn trục dọc / công thức (mỗi dòng 1, dòng 3 tuỳ chọn)",
     morph: "Các bước biến hình (2–4 nhãn ngắn, mỗi dòng 1)",
     demo: 'Nội dung màn hình (mỗi dòng 1 ý). Form: "Tên ô: nội dung" · Chat: dòng đầu là người dùng, sau là AI · Terminal: lệnh bắt đầu bằng "$ "',
@@ -241,7 +245,7 @@ function sceneHtml(sc, i, n) {
     ${listExtra}
     ${k === "stick" || k === "toon" ? actorsHtml(sc) : ""}
     ${k === "toon" ? `<label>Chữ trên bảng (chỉ dùng ở bối cảnh Lớp học, mỗi dòng 1 ý)</label><textarea rows="2" data-k="items">${esc((sc.items || []).join("\n"))}</textarea>` : ""}
-    ${["code", "terminal", "demo", "outro", "list_intro", "list_item", "list_outro", "graph", "morph"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
+    ${["code", "terminal", "demo", "outro", "list_intro", "list_item", "list_outro", "graph", "morph", "hf"].includes(k) ? "" : `<label>${k === "stick" || k === "toon" ? "Đạo cụ (icon nổi: docker, server, bug…)" : "Icon minh hoạ"} (cách nhau dấu phẩy, theo thứ tự ý/bước: docker, python, server, database…)</label><input type="text" data-k="icons" value="${esc((sc.icons || []).join(", "))}" placeholder="docker">`}
     ${k === "hook" || k === "stock" ? `<label>Từ khoá video nền (tiếng Anh, Pexels)</label><input type="text" data-k="keywords" value="${esc(sc.keywords)}" placeholder="programmer laptop night">` : ""}
   </div>`;
 }
@@ -415,7 +419,7 @@ function bindEditor() {
       await saveNow();
       return renderEditor();
     }
-    if (e.target.matches('select[data-k="type"]') || (e.target.matches('select[data-k="setting"]') && e.target.closest(".scene") && $('[data-k="type"]', e.target.closest(".scene")).value === "list_item")) {
+    if (e.target.matches('select[data-k="type"]') || (e.target.matches('select[data-k="setting"]') && e.target.closest(".scene") && ["list_item", "hf"].includes($('[data-k="type"]', e.target.closest(".scene")).value))) {
       cur.project.script = readScript();
       await saveNow();
       renderEditor();
@@ -914,6 +918,8 @@ async function renderSettings() {
       ${field("Âm lượng hiệu ứng", "video.sfx_volume", "range", { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
       ${field("Thanh tiến độ", "video.progress_bar", "checkbox", { help: "Thanh mảnh chạy ở mép trên, giúp người xem biết còn bao lâu" })}
       ${field("Giao diện", "video.theme", "select", { options: [["auto", "Tự động (mỗi thể loại một kiểu)"], ["light", "Sáng: nền kem kiểu biên tập"], ["dark", "Tối"]], help: "Sáng: nền kem, chữ đậm, 1 màu nhấn đỏ đô như các video viral dạng \"7 repo GitHub\". Thể loại Top N repo và Công cụ AI luôn sáng ở chế độ Tự động. Hoạt hình 3D giữ nguyên." })}
+      ${field("Cảnh đồ thị / biến hình bằng Manim", "video.manim", "checkbox", { help: "Dựng bằng Manim thật (công cụ của kênh 3Blue1Brown). Lần đầu app tự tải Python + Manim (~200 MB, vài phút) vào thư mục dữ liệu. Tắt thì dùng bản mô phỏng. Trên Mac cần chạy 1 lần: brew install cairo pkg-config." })}
+      ${field("Cảnh điện thoại bằng HyperFrames", "video.hyperframes", "checkbox", { help: "Khung chat AI, bảng trả lời ChatGPT, thông báo dồn dập, ghi chú viết tay lấy nguyên block của HyperFrames (HeyGen). Lần đầu app tự tải Node.js + HyperFrames (~150 MB). Tắt thì dựng dạng gạch đầu dòng." })}
       ${field("Phụ đề chạy", "video.subtitles", "select", { options: [["auto", "Tự động (tắt ở dạng tiêu đề to như Top N repo)"], ["on", "Luôn hiện"], ["off", "Tắt"]], help: "Dạng tiêu đề to dùng chính tiêu đề làm phụ đề nên gọn hơn, giống video mẫu." })}
       ${field("Đăng YouTube bản 2K", "video.youtube_2k", "checkbox", { help: "Lúc đăng YouTube, app tạo thêm bản 1440×2560. YouTube nén video từ 1440p bằng chuẩn tốt hơn (VP9) nên chữ và hình nét hơn hẳn bản 1080p. Facebook, TikTok vẫn dùng bản 1080p (đúng chuẩn của họ)." })}
       ${field("Bộ mã hoá", "video.encoder", "select", { options: [["auto", "Tự động (dùng phần cứng nếu có)"], ["libx264", "libx264 (phần mềm, ổn định)"]] })}

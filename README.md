@@ -72,8 +72,14 @@ Học từ video viral “7 repo GitHub làm video” (trang dựng `src/list/li
 - **Giao diện sáng/tối** (Cài đặt → Video): nền kem kiểu biên tập cho mọi thể loại (trừ hoạt hình 3D);
   **Phụ đề chạy**: tự động / hiện / tắt.
 - **Cảnh kiểu Manim** cho video giải thích / tin: `graph` (đồ thị tự vẽ, chấm chạy theo) và `morph` (hình biến hình).
-- Chuyển động dùng đường cong gia tốc tự viết (không dùng GSAP: giấy phép GSAP cấm dùng trong công cụ tạo hoạt hình
-  không cần code).
+- **Block HyperFrames thật** (cảnh `hf`): khung chat AI, bảng trả lời ChatGPT, thông báo dồn dập, ghi chú viết tay lấy
+  nguyên từ kho block của [HyperFrames](https://github.com/heygen-com/hyperframes) (HeyGen, Apache-2.0), chỉ thay chữ.
+  Lần đầu app tự tải Node.js + `hyperframes` vào thư mục dữ liệu, dựng bằng Chrome/Edge + ffmpeg sẵn có, **tắt thống kê**
+  gửi về HeyGen (`HYPERFRAMES_NO_TELEMETRY=1`).
+- **Manim thật** cho cảnh `graph` / `morph`: lần đầu app tự tải [uv](https://github.com/astral-sh/uv) rồi cài Python +
+  [Manim Community](https://github.com/ManimCommunity/manim) (MIT) vào thư mục dữ liệu. Windows chạy ngay; macOS cần
+  `brew install cairo pkg-config`. Không cài được thì dùng bản mô phỏng trong `list.html`.
+- Tắt / bật 2 phần trên trong Cài đặt → Video.
 
 ## Đăng bài & bot Telegram (giống PagePilot)
 
@@ -177,6 +183,12 @@ bản quyền, ghi rõ thay đổi và công bố mã nguồn phần sửa theo 
 dùng cho sản phẩm phái sinh.
 
 ## Giấy phép bên thứ ba
+
+- HyperFrames blocks (`src/hf/blocks`): © HeyGen, Apache-2.0 (`src/hf/LICENSE-hyperframes`); font Inter (OFL), Courier
+  Prime, Permanent Marker (OFL) đi kèm block.
+- GSAP (`src/hf/gsap.min.js`): © GreenSock / Webflow, giấy phép GSAP Standard “no charge”.
+- Manim Community (MIT), uv (Apache-2.0 / MIT), Node.js (MIT): tải khi cần, không nằm trong app.
+
 
 - three.js (MIT) — `src/toon/three.*.min.js`
 - Simple Icons (CC0), Lucide (ISC) — tải khi dùng

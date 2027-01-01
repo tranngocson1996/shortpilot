@@ -6,8 +6,8 @@
 // ShortPilot — trang dựng kiểu "biên tập" (học từ video "7 repo GitHub làm video"):
 // nền kem, chữ đen, 1 màu nhấn; tiêu đề to thay phụ đề; bộ đếm "01 / 07" + logo + sao ở góc;
 // cảnh minh hoạ: thẻ repo, đếm sao, terminal gõ lệnh, gõ code, danh sách tích, lưới logo, bảng tổng hợp,
-// và cảnh kiểu Manim (đồ thị tự vẽ, hình biến hình). Chuyển động dùng các đường cong gia tốc tự viết
-// (không dùng GSAP: giấy phép GSAP cấm dùng trong công cụ tạo hoạt hình không cần code).
+// và bản mô phỏng cảnh Manim (dùng khi chưa cài được Manim thật). Chuyển động dùng các đường cong gia tốc
+// giống power/back/expo của GSAP, viết thẳng vào canvas cho nhẹ.
 const post = async (p, b) => {
   for (let i = 0; ; i++) {
     try { const r = await fetch(p, { method: 'POST', body: b }); if (r.ok) return r; throw new Error(`HTTP ${r.status} ${p}`); }

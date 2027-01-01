@@ -75,7 +75,7 @@ pub struct Scene {
     /// Bối cảnh 3D (cảnh "toon"): office | home | street | classroom | server_room | space | park | stage | globe
     /// Cảnh "demo": kiểu màn hình form | list | chat | terminal (AI trả về dưới tên "demo_screen")
     /// Cảnh "graph": kiểu đường up | down | exp | log | wave | peak (AI trả về dưới tên "curve")
-    #[serde(default, alias = "demo_screen", alias = "curve")]
+    #[serde(default, alias = "demo_screen")]
     pub setting: String,
     /// Kiểu camera 3D: dolly | orbit | pan | close | wide
     #[serde(default)]
@@ -86,6 +86,12 @@ pub struct Scene {
     /// Màu nhấn của cảnh: red | blue | green | orange | purple | yellow
     #[serde(default)]
     pub tone: String,
+    /// AI trả về cho cảnh "graph" (kiểu đường); chuẩn hoá chuyển vào `setting`
+    #[serde(default, skip_serializing)]
+    pub curve: String,
+    /// AI trả về cho cảnh "hf" (tên block HyperFrames); chuẩn hoá chuyển vào `setting`
+    #[serde(default, skip_serializing)]
+    pub block: String,
 }
 
 pub const TONES: [&str; 6] = ["red", "blue", "green", "orange", "purple", "yellow"];
@@ -124,7 +130,8 @@ pub const CURVES: [&str; 6] = ["up", "down", "exp", "log", "wave", "peak"];
 /// Kiểu màn hình của cảnh "demo"
 pub const SCREENS: [&str; 4] = ["form", "list", "chat", "terminal"];
 
-pub const SCENE_KINDS: [&str; 20] = [
+pub const SCENE_KINDS: [&str; 21] = [
+    "hf",
     "hook",
     "bullets",
     "diagram",
@@ -167,6 +174,15 @@ pub struct Template {
 
 /// Mô tả từng loại cảnh cho AI (chỉ gửi các loại thể loại dùng, để model nhỏ đỡ rối)
 const KIND_DOC: &[(&str, &str)] = &[
+    (
+        "hf",
+        r#""hf": cảnh điện thoại dựng sẵn rất đẹp (HyperFrames), dài 7–10 giây nên narration 20–30 từ. block = một trong:
+  ai_chat: người dùng gõ câu hỏi, AI trả lời. items = ĐÚNG 7 phần tử: [câu hỏi (≤ 12 từ), câu trả lời 1 (≤ 20 từ), câu trả lời 2 (≤ 12 từ), câu dẫn danh sách (≤ 5 từ), ý 1, ý 2, ý 3 (mỗi ý ≤ 7 từ, khác nhau)].
+  ai_table: AI trả lời bằng bảng so sánh. items = [câu hỏi (≤ 12 từ), câu mở đầu trả lời (≤ 18 từ), rồi ĐÚNG 4 dòng khác nhau dạng "Nhu cầu | Nên dùng | Vì sao" (mỗi ô ≤ 5 từ)].
+  notify: thông báo dồn dập trên điện thoại (cảnh báo, sự cố, tin nóng). items = ĐÚNG 5 phần tử: [tiêu đề thông báo (≤ 4 từ), rồi 4 dòng thông báo khác nhau (mỗi dòng ≤ 8 từ)].
+  notes: ghi chú viết tay kiểu "điều không ai nói với bạn". items = ĐÚNG 9 phần tử: [tiêu đề dòng 1 (≤ 5 từ), tiêu đề dòng 2 (≤ 4 từ), rồi 7 dòng ghi chú khác nhau (mỗi dòng ≤ 7 từ)].
+Tối đa 1 cảnh hf mỗi video, chọn block hợp nội dung nhất."#,
+    ),
     (
         "graph",
         r#""graph": đồ thị tự vẽ ra (kiểu kênh 3Blue1Brown), dùng khi nói về tăng/giảm, xu hướng, so sánh theo thời gian. text = tiêu đề ≤ 7 từ. items = [nhãn trục ngang, nhãn trục dọc, công thức hoặc con số nổi bật (tuỳ chọn)]. curve = kiểu đường: up (tăng đều) | down (giảm) | exp (tăng vọt) | log (tăng nhanh rồi chững) | wave (lên xuống) | peak (lên đỉnh rồi giảm). Tối đa 1 cảnh graph mỗi video."#,
@@ -235,7 +251,8 @@ const KIND_DOC: &[(&str, &str)] = &[
 ];
 
 const K_IT: &[&str] = &[
-    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "graph", "morph", "outro",
+    "hook", "bullets", "diagram", "compare", "code", "terminal", "stock", "graph", "morph", "hf",
+    "outro",
 ];
 const K_NEWS: &[&str] = &[
     "hook", "bullets", "diagram", "compare", "stock", "graph", "outro",
@@ -479,6 +496,12 @@ fn schema(kinds: &[&str]) -> Value {
     }
     if has("graph") {
         props.insert("curve".into(), json!({"type": "string", "enum": CURVES}));
+    }
+    if has("hf") {
+        props.insert(
+            "block".into(),
+            json!({"type": "string", "enum": crate::hf::BLOCK_IDS}),
+        );
     }
     if has("readme") || has("repo_intro") {
         props.insert("focus".into(), s.clone());
@@ -991,6 +1014,21 @@ pub fn normalize(mut s: Script, cfg: &Config, lang: &str) -> Script {
             if !screen_fits(&sc.setting, &sc.items) {
                 sc.setting = "list".into();
             }
+        }
+        if sc.kind == "graph" && !sc.curve.trim().is_empty() {
+            sc.setting = sc.curve.trim().to_lowercase();
+        }
+        if sc.kind == "hf" && !sc.block.trim().is_empty() {
+            sc.setting = sc.block.trim().to_lowercase();
+        }
+        if sc.kind == "hf"
+            && (!crate::hf::BLOCK_IDS.contains(&sc.setting.as_str()) || sc.items.len() < 2)
+        {
+            sc.kind = if sc.items.is_empty() {
+                "stock".into()
+            } else {
+                "bullets".into()
+            };
         }
         if sc.kind == "graph" && !CURVES.contains(&sc.setting.as_str()) {
             sc.setting = "up".into();

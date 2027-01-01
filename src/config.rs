@@ -301,6 +301,10 @@ pub struct VideoCfg {
     pub theme: String,
     /// Phụ đề chạy theo lời đọc: "auto" (tắt ở dạng tiêu đề to như Top N repo) | "on" | "off"
     pub subtitles: String,
+    /// Cảnh đồ thị / biến hình dựng bằng Manim thật (tự cài Python + Manim lần đầu); tắt = bản mô phỏng
+    pub manim: bool,
+    /// Cảnh điện thoại dựng bằng block HyperFrames thật (tự cài Node.js + HyperFrames lần đầu)
+    pub hyperframes: bool,
 }
 
 impl Default for VideoCfg {
@@ -322,6 +326,8 @@ impl Default for VideoCfg {
             youtube_2k: true,
             theme: "auto".into(),
             subtitles: "auto".into(),
+            manim: true,
+            hyperframes: true,
         }
     }
 }
