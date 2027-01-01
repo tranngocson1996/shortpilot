@@ -72,6 +72,11 @@ pub struct Project {
     /// Chữ trên ảnh bìa do người dùng sửa ("dòng trắng|dòng màu"); trống = tự lấy
     #[serde(default)]
     pub thumb_text: Option<String>,
+    /// Thuộc loạt video nào (id trong series.json) và là tập số mấy
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -86,6 +91,9 @@ pub struct Post {
     /// Lưu ý (vd không đặt được ảnh bìa) — bài vẫn đăng thành công
     #[serde(default)]
     pub note: Option<String>,
+    /// Số liệu lấy về từ nền tảng (lượt xem, tỉ lệ xem hết, follow…)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<crate::stats::Stats>,
 }
 
 impl Project {

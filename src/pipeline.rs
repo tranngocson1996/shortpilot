@@ -105,6 +105,20 @@ impl Engine {
         voice: Option<String>,
         language: &str,
     ) -> Result<Project> {
+        self.new_project_ex(topic, template, seconds, voice, language, None)
+            .await
+    }
+
+    /// Như new_project, `extra` = dặn thêm cho AI viết kịch bản (vd tập mấy của loạt video)
+    pub async fn new_project_ex(
+        &self,
+        topic: &str,
+        template: &str,
+        seconds: u32,
+        voice: Option<String>,
+        language: &str,
+        extra: Option<&str>,
+    ) -> Result<Project> {
         if topic.trim().is_empty() {
             bail!("Chưa nhập chủ đề");
         }
@@ -164,6 +178,12 @@ impl Engine {
             // lưu ngữ cảnh đầy đủ để "Viết lại" vẫn có README
             std::fs::write(p.dir(&self.data_dir).join("topic_ai.txt"), &topic_ai)?;
         }
+        if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
+            topic_ai += &format!("\n\n{x}");
+            // để "Viết lại" vẫn nhớ
+            std::fs::create_dir_all(p.dir(&self.data_dir))?;
+            std::fs::write(p.dir(&self.data_dir).join("series_ctx.txt"), x)?;
+        }
         let (sc, provider) = script::write(
             &self.llm, &self.cfg, template, &topic_ai, seconds, None, lang,
         )
@@ -193,8 +213,11 @@ impl Engine {
         }
         let old = p.script.clone().unwrap_or_default();
         tracing::info!("Đang viết lại kịch bản: {}", p.topic);
-        let topic_ai = std::fs::read_to_string(p.dir(&self.data_dir).join("topic_ai.txt"))
+        let mut topic_ai = std::fs::read_to_string(p.dir(&self.data_dir).join("topic_ai.txt"))
             .unwrap_or_else(|_| p.topic.clone());
+        if let Ok(x) = std::fs::read_to_string(p.dir(&self.data_dir).join("series_ctx.txt")) {
+            topic_ai += &format!("\n\n{x}");
+        }
         let (mut sc, provider) = script::write(
             &self.llm,
             &self.cfg,

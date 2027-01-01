@@ -395,6 +395,7 @@ impl Engine {
                         at: now,
                         error: None,
                         note,
+                        stats: None,
                     });
                     ok += 1;
                 }
@@ -501,6 +502,15 @@ impl Engine {
                     tracing::info!("YouTube: chờ xử lý video để đặt ảnh bìa…");
                     if let Err(e) = youtube::set_thumbnail(&self.http, &tok, &id, t).await {
                         note = Some(format!("không đặt được ảnh bìa: {e:#}"));
+                    }
+                }
+                if p.series.is_some() {
+                    if let Err(e) = self.add_to_series_playlist(p, &tok, &id).await {
+                        let n = format!("{e:#}");
+                        note = Some(match note {
+                            Some(x) => format!("{x}; {n}"),
+                            None => n,
+                        });
                     }
                 }
                 Ok((id.clone(), format!("https://youtube.com/shorts/{id}"), note))

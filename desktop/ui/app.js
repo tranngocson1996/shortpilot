@@ -148,10 +148,37 @@ function renderTemplates() {
   desc();
 }
 
+// ---------------- Loạt video ----------------
+let SERIES = [];
+async function loadSeries() {
+  try {
+    SERIES = await invoke("series_list");
+  } catch (_) {
+    SERIES = [];
+  }
+  const sel = $("#series");
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">Không</option>` + SERIES.map((x) => `<option value="${esc(x.id)}">${esc(x.name)} · tập ${Math.max(1, x.next)}</option>`).join("");
+  if (SERIES.some((x) => x.id === keep)) sel.value = keep;
+  onSeriesPick();
+}
+function onSeriesPick() {
+  const s = SERIES.find((x) => x.id === $("#series").value);
+  $("#tpl").disabled = !!s;
+  if (s) {
+    $("#tpl").value = s.template;
+    $("#tpl").dispatchEvent(new Event("change"));
+    $("#topic").placeholder = `Tập ${Math.max(1, s.next)} của "${s.name}". Để trống = AI tự chọn chủ đề hợp loạt từ tin hot / GitHub`;
+  }
+}
+$("#series").onchange = onSeriesPick;
+
 $("#btn-write").onclick = async () => {
   const topic = $("#topic").value.trim();
-  if (!topic) return toast("Nhập chủ đề trước đã");
-  const p = await call("new_project", { topic, template: $("#tpl").value, seconds: +$("#secs").value, voice: $("#voice").value, language: $("#lang").value });
+  const series = $("#series").value;
+  if (!topic && !series) return toast("Nhập chủ đề trước đã");
+  const p = await call("new_project", { topic, template: $("#tpl").value, seconds: +$("#secs").value, voice: $("#voice").value, language: $("#lang").value, series: series || null });
+  if (series) loadSeries();
   await openProject(p.id);
   toast(`Kịch bản xong (${p.provider}). Sửa nếu cần rồi bấm "Dựng video".`);
 };
@@ -728,6 +755,8 @@ function renderPublish() {
         return `<div class="post-row" data-id="${esc(p.id)}">${img}<div class="info"><b title="${esc(p.title)}">${esc(p.title)}</b><span class="muted small">${meta}</span>${PB_TAB === "queue" ? `<span class="slot">⏰ ${esc(p.slot || "chờ thêm lượt")}</span>` : ""}${postTags({ posts: p.posts })}</div><div class="acts">${acts}</div></div>`;
       }).join("")
     : `<div class="muted" style="padding:20px 4px">${empty}</div>`;
+  renderStats();
+  renderSeriesCard();
   if (!can && PB_TAB !== "posted") $("#pb-list").insertAdjacentHTML("afterbegin", `<div class="card" style="border-color:var(--warning)">Chưa kết nối kênh đăng nào. Vào <a href="#" data-go="settings">Cài đặt → Kênh đăng</a> để kết nối YouTube / Page / TikTok.</div>`);
   bindPublishPage();
 }
@@ -787,6 +816,84 @@ function bindPublishPage() {
   };
 }
 $("#pb-refresh").onclick = loadPublish;
+
+// hiệu quả video: số liệu thật từ YouTube / Facebook / TikTok, tự học thể loại nên làm nhiều
+const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n ?? 0));
+const scoreCls = (s) => (s >= 1.2 ? "score-up" : s < 0.8 ? "score-down" : "");
+async function renderStats(fresh) {
+  const box = $("#pb-stats");
+  let r = fresh;
+  if (!r) {
+    try { r = await invoke("stats_report"); } catch (e) { box.innerHTML = `<div class="muted">${esc(String(e))}</div>`; return; }
+  }
+  const upd = r.updated ? new Date(r.updated).toLocaleString("vi-VN") : "chưa lấy";
+  const head = `<div class="row between"><h3 style="margin:0">Hiệu quả video</h3><div class="row" style="gap:8px"><span class="muted small">Cập nhật: ${esc(upd)}</span><button class="btn" id="st-refresh">Cập nhật số liệu</button></div></div>`;
+  const learn = `<label class="inline small" style="margin-top:10px"><input type="checkbox" id="st-learn" ${r.learn ? "checked" : ""}>Tự học: lô tự động làm nhiều thể loại hiệu quả hơn, AI chọn chủ đề giống video ăn khách</label>`;
+  const notes = (r.notes || []).map((n) => `<div class="small" style="color:var(--warning);margin-top:6px">⚠️ ${esc(n)}</div>`).join("");
+  if (!r.measured) {
+    box.innerHTML = `${head}<div class="muted small" style="margin-top:10px">Chưa có số liệu. Sau khi đăng, app tự lấy lượt xem, tỉ lệ xem hết, follow / sub có được mỗi 6 giờ rồi chấm điểm từng video so với mặt bằng kênh. Có từ 3 video mỗi thể loại thì lô tự động bắt đầu tự điều chỉnh.</div>${learn}${notes}`;
+  } else {
+    const changed = (r.mix || []).filter((m) => m.set !== m.next);
+    const mixTxt = changed.length ? `<div class="small" style="margin-top:6px">🧠 Lô tự động sau: ${changed.map((m) => `${esc(TEMPLATES.find((t) => t.id === m.template)?.name || m.template)} <b>${m.set} → ${m.next}</b>`).join(" · ")}</div>` : "";
+    const rows = r.templates.map((t) => `<tr><td>${esc(t.name || t.template)}</td><td class="num">${t.videos}</td><td class="num ${scoreCls(t.score)}">${t.score.toFixed(2)}</td><td class="num">${fmtN(t.views_avg)}</td><td class="num">${t.pct != null ? t.pct + "%" : "—"}</td><td class="num">${t.followers ? "+" + t.followers : "—"}</td></tr>`).join("");
+    const top = r.top.map((x) => `<li><a href="#" data-open="${esc(x.id)}">${esc(x.title)}</a> <span class="muted small">· ${fmtN(x.views)} lượt xem${x.pct != null ? " · xem " + x.pct + "%" : ""}${x.followers ? " · +" + x.followers + " follow" : ""}</span> <span class="${scoreCls(x.score)} small">${x.score.toFixed(2)}</span></li>`).join("");
+    const plats = (r.platforms || []).map((p) => `<span class="tag neutral">${esc(p.label)}: ${fmtN(p.views)} lượt xem${p.followers ? " · +" + p.followers : ""}</span>`).join(" ");
+    box.innerHTML = `${head}<div class="row wrap" style="gap:6px;margin-top:10px">${plats}</div>
+      <table class="stats-table"><thead><tr><th>Thể loại</th><th class="num">Video</th><th class="num" title="1.0 = ngang mặt bằng kênh; tính lượt xem, tỉ lệ xem hết, tương tác, follow">Điểm</th><th class="num">TB lượt xem</th><th class="num">Xem hết</th><th class="num">Follow</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="small" style="margin-top:10px"><b>Video tốt nhất</b></div><ol class="small" style="margin:4px 0 0 18px;padding:0">${top}</ol>${mixTxt}${learn}${notes}`;
+  }
+  $("#st-refresh").onclick = async () => {
+    $("#st-refresh").disabled = true;
+    try {
+      const x = await call("refresh_stats", {}, (v) => `Đã cập nhật ${v.updated} bài đăng`);
+      renderStats(x.report);
+    } catch (_) {
+      $("#st-refresh").disabled = false;
+    }
+  };
+  $("#st-learn").onchange = async (e) => {
+    CFG.autopilot.learn = e.target.checked;
+    await invoke("save_settings", { config: CFG });
+  };
+  box.querySelectorAll("[data-open]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); openProject(a.dataset.open); }));
+}
+
+async function renderSeriesCard() {
+  await loadSeries();
+  const box = $("#pb-series");
+  const tpls = TEMPLATES.filter((t) => t.ready);
+  const rows = SERIES.map((x) => `<div class="series-row" data-sid="${esc(x.id)}"><div class="grow"><b>${esc(x.name)}</b><div class="muted small">${esc(TEMPLATES.find((t) => t.id === x.template)?.name || x.template)} · đã làm ${x.episodes} tập · tập tới ${Math.max(1, x.next)}${x.playlist ? " · có danh sách phát YouTube" : ""}</div>${x.about ? `<div class="small">${esc(x.about)}</div>` : ""}</div>
+    <label class="inline small">Mỗi lượt tự động <select data-sper>${[0, 1, 2, 3].map((n) => `<option value="${n}" ${n === x.per_run ? "selected" : ""}>${n === 0 ? "0 (làm tay)" : n + " tập"}</option>`).join("")}</select></label>
+    <button class="btn primary" data-sact="ep">Làm tập ${Math.max(1, x.next)}</button><button class="btn danger" data-sact="del" aria-label="Xoá loạt">✕</button></div>`).join("");
+  box.innerHTML = `<div class="row between"><h3 style="margin:0">Loạt video</h3><span class="muted small">Người xem follow để chờ tập sau</span></div>
+    ${rows || `<div class="muted small" style="margin-top:8px">Chưa có loạt nào. Loạt video đánh số tập ("Repo miễn phí #12"), mở đầu nhắc tập mấy, cuối video hẹn tập sau; tên loạt + số tập hiện trên ảnh bìa; YouTube gom vào một danh sách phát.</div>`}
+    <div class="series-row"><input type="text" id="sr-name" placeholder="Tên loạt, vd: Repo miễn phí mỗi ngày" style="flex:1;min-width:180px">
+      <select id="sr-tpl">${tpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select>
+      <input type="text" id="sr-about" placeholder="Nói về gì, vd: repo GitHub thay app trả phí" style="flex:2;min-width:220px">
+      <button class="btn" id="sr-add">Thêm loạt</button></div>`;
+  $("#sr-add").onclick = async () => {
+    const name = $("#sr-name").value.trim();
+    if (!name) return toast("Đặt tên loạt trước đã");
+    await call("save_series", { series: { id: "", name, template: $("#sr-tpl").value, about: $("#sr-about").value.trim(), per_run: 0, next: 1, playlist: "", created: "" } }, "Đã thêm loạt");
+    renderSeriesCard();
+  };
+  box.querySelectorAll("[data-sper]").forEach((el) => (el.onchange = async () => {
+    const x = SERIES.find((s) => s.id === el.closest("[data-sid]").dataset.sid);
+    await call("save_series", { series: { ...x, per_run: +el.value } }, +el.value ? `Mỗi lượt tự động làm ${el.value} tập` : "Loạt này chỉ làm tay");
+    renderSeriesCard();
+  }));
+  box.querySelectorAll("[data-sact]").forEach((b) => (b.onclick = async () => {
+    const x = SERIES.find((s) => s.id === b.closest("[data-sid]").dataset.sid);
+    if (b.dataset.sact === "del") {
+      if (!confirm(`Xoá loạt "${x.name}"? Các video đã làm vẫn giữ.`)) return;
+      await call("delete_series", { id: x.id }, "Đã xoá loạt");
+      return renderSeriesCard();
+    }
+    toast(`Đang viết tập ${Math.max(1, x.next)} của "${x.name}" (AI tự chọn chủ đề)…`);
+    const p = await call("new_project", { topic: "", template: x.template, seconds: +$("#secs").value || 45, voice: null, language: CFG.autopilot?.language || "vi", series: x.id });
+    await openProject(p.id);
+  }));
+}
 
 // ---------------- Nhật ký ----------------
 async function pollLogs() {
@@ -1331,6 +1438,7 @@ $("#upd-go").onclick = installUpdate;
   $("#secs").value = String(CFG.video.target_seconds);
   await loadVoices("vi");
   renderTemplates();
+  loadSeries();
   updateSideNote();
   loadPub();
   if (!FFMPEG) toast("Chưa tìm thấy ffmpeg. Xem Cài đặt → Công cụ.");

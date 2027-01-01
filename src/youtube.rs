@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 
-const SCOPES: &str = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+/// youtube (quản lý danh sách phát cho loạt video, gồm cả tải lên) + yt-analytics (tỉ lệ xem hết, sub có được)
+const SCOPES: &str = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/yt-analytics.readonly";
 
 fn gerr(v: &Value) -> Option<String> {
     let e = v.get("error")?;

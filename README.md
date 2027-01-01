@@ -91,6 +91,26 @@ Học từ video viral “7 repo GitHub làm video” (trang dựng `src/list/li
   Iconify rồi lưu đệm. Hoạt hình 3D / người que lấy nhân vật từ khung hình trong video. LM Studio hiện chỉ chạy mô
   hình chữ và đọc ảnh, chưa vẽ ảnh, nên hình được ghép từ các bộ biểu tượng này.
 
+## Hiệu quả video và tự học
+
+- 6 giờ một lần (và trước mỗi lượt tự động) app lấy số liệu các video đã đăng: lượt xem, like, bình luận, chia sẻ,
+  **tỉ lệ xem hết** và **follow / sub có được** (YouTube Analytics, Facebook Reels insights, TikTok `video.list`).
+- Mỗi video được chấm điểm so với mặt bằng kênh (video trung vị = 1.0). Trang Đăng bài → **Hiệu quả video** cho xem
+  điểm theo thể loại và video tốt nhất; Telegram gõ `/thongke`; dòng lệnh `shortpilot stats --refresh`.
+- **Tự học** (bật sẵn): thể loại có ≥ 3 video có số liệu được chia lại số video trong lô tự động theo điểm (giữ tổng,
+  mỗi thể loại vẫn còn ít nhất 1 để thử), và AI chọn ý tưởng được cho biết video nào của kênh ăn khách / kém.
+- Cần cấp thêm quyền: **kết nối lại YouTube** (thêm quyền Analytics + danh sách phát; bật "YouTube Analytics API" trong
+  Google Cloud cùng project với Client ID) và **kết nối lại TikTok** (thêm `video.list`, cần bật trong app TikTok
+  Developer). Facebook dùng token Page hiện có (`read_insights` nếu Facebook đòi).
+
+## Loạt video
+
+- Tạo ở trang Đăng bài → **Loạt video** (tên, thể loại, nói về gì). Mỗi tập: tiêu đề "Tên loạt #N: …", câu mở đầu nhắc
+  tập mấy, outro hẹn tập sau + kêu gọi follow, ảnh bìa ghi "TÊN LOẠT · TẬP N", YouTube tự gom vào một danh sách phát.
+- AI tự chọn chủ đề từng tập bám đúng loạt, không trùng tập trước (loạt review repo lấy repo hot trên GitHub).
+- Đặt "Mỗi lượt tự động N tập" để lượt tự động làm thêm tập mới; Telegram `/loat`, `/loat 1`;
+  dòng lệnh `shortpilot series --add "Tên" --template it_tips --about "…"`, `shortpilot series --next <id> --render`.
+
 ## Đăng bài & bot Telegram (giống PagePilot)
 
 Kết nối trong **Cài đặt → Kênh đăng**:

@@ -188,6 +188,8 @@ impl Tg {
             {"command": "batch", "description": "Tạo lô video: /batch 5"},
             {"command": "queue", "description": "Video đang xếp lịch đăng"},
             {"command": "status", "description": "Tình trạng app và kênh đăng"},
+            {"command": "thongke", "description": "Video nào hiệu quả, thể loại nào nên làm nhiều"},
+            {"command": "loat", "description": "Loạt video: /loat 1 làm tập tiếp theo"},
             {"command": "auto_on", "description": "Video tự động làm xong thì đăng luôn"},
             {"command": "auto_off", "description": "Quay lại duyệt từng video"},
             {"command": "help", "description": "Hướng dẫn"}

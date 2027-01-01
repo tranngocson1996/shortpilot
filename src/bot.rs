@@ -46,6 +46,8 @@ const HELP: &str = "ShortPilot bot\n\n\
 /batch 5 – tạo lô 5 video, gửi từng video để duyệt\n\
 /queue – video đang chờ đăng\n\
 /status – tình trạng\n\
+/thongke – video nào hiệu quả, thể loại nào nên làm nhiều\n\
+/loat – các loạt video; /loat 1 – làm tập tiếp theo của loạt số 1\n\
 /auto_on – video tự động làm xong thì đăng luôn\n\
 /auto_off – quay lại duyệt từng video\n\n\
 Mỗi video: 🚀 Đăng ngay · 🗓 Xếp lịch · 🔁 Làm lại · ❌ Bỏ";
@@ -607,6 +609,78 @@ async fn handle(dir: &Path, runner: Arc<dyn Runner>, tg: &Tg, u: &Value) -> Resu
                 eng.queued().len(),
             ))
             .await?;
+        }
+        "/thongke" | "/stats" => {
+            tg.typing("typing").await;
+            let eng = engine(&dir)?;
+            if let Err(e) = eng.refresh_stats(false).await {
+                tracing::warn!("Số liệu: {e:#}");
+            }
+            tg.send_text(&short(&eng.stats_text(), 3900)).await?;
+        }
+        "/loat" | "/series" => {
+            let eng = engine(&dir)?;
+            let all = eng.series_list();
+            if all.is_empty() {
+                tg.send_text("Chưa có loạt video nào. Tạo trong app → Tạo video → Loạt video.")
+                    .await?;
+                return Ok(());
+            }
+            let pick = rest
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=all.len()).contains(n));
+            let Some(k) = pick else {
+                let lines: Vec<String> = all
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| format!("{}. {} — tập tới: {}", i + 1, s.name, s.next.max(1)))
+                    .collect();
+                tg.send_text(&format!(
+                    "📚 Loạt video:\n{}\n\nGõ /loat <số> để làm tập tiếp theo.",
+                    lines.join("\n")
+                ))
+                .await?;
+                return Ok(());
+            };
+            let s = all[k - 1].clone();
+            tg.send_text(&format!(
+                "⏳ Đang viết tập {} của loạt \"{}\"…",
+                s.next.max(1),
+                s.name
+            ))
+            .await?;
+            let (d2, tg2) = (dir.clone(), tg.clone());
+            runner
+                .run(
+                    format!("Loạt {}: tập mới", s.name),
+                    Box::pin(async move {
+                        let eng = engine(&d2)?;
+                        let lang = if eng.cfg.autopilot.language == "en" {
+                            "en"
+                        } else {
+                            "vi"
+                        };
+                        let secs = eng.cfg.video.target_seconds.max(30);
+                        let p = eng
+                            .new_series_episode(&s.id, None, secs, None, lang)
+                            .await?;
+                        let _ = tg2
+                            .send_text(&format!(
+                                "✍️ Kịch bản xong: {}\n🎬 Đang dựng video…",
+                                p.script
+                                    .as_ref()
+                                    .map(|x| x.title.clone())
+                                    .unwrap_or_default()
+                            ))
+                            .await;
+                        eng.render(&p.id).await?;
+                        eng.send_for_review(&p.id).await?;
+                        Ok(json!(p.id))
+                    }),
+                )
+                .await?;
         }
         "/auto_on" | "/auto_off" => {
             let on = cmd == "/auto_on";

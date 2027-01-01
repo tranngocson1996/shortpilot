@@ -67,9 +67,9 @@ pub async fn connect(
     let pk = oauth::pkce();
     let state = oauth::random_string(24);
     let scope = if mode == "direct" {
-        "user.info.basic,video.publish,video.upload"
+        "user.info.basic,video.publish,video.upload,video.list"
     } else {
-        "user.info.basic,video.upload"
+        "user.info.basic,video.upload,video.list"
     };
     let url = reqwest::Url::parse_with_params(
         "https://www.tiktok.com/v2/auth/authorize/",

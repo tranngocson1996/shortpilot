@@ -51,7 +51,7 @@ pub fn load_seen(dir: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn mark_seen(dir: &Path, url: &str) {
+pub(crate) fn mark_seen(dir: &Path, url: &str) {
     if url.is_empty() {
         return;
     }
@@ -195,9 +195,37 @@ impl Engine {
         then: Option<&str>,
     ) -> Result<Vec<Project>> {
         let ap = self.cfg.autopilot.clone();
+        // lượt tự động: cập nhật số liệu trước để tự học theo số mới nhất
+        if count.is_none() && crate::stats::due(&self.data_dir) {
+            if let Err(e) = self.refresh_stats(false).await {
+                tracing::warn!("Không cập nhật được số liệu: {e:#}");
+            }
+        }
         if count.is_none() && ap.mix.values().sum::<usize>() > 0 {
-            let mix: Vec<(String, usize)> = ap.mix.iter().map(|(k, v)| (k.clone(), *v)).collect();
-            return self.autopilot_mix(&mix, then).await;
+            let mut mix: Vec<(String, usize)> =
+                ap.mix.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            if ap.learn {
+                let learned = crate::stats::adapt_mix(
+                    &mix,
+                    &crate::stats::template_scores(&Project::list(&self.data_dir)),
+                );
+                if learned != mix {
+                    tracing::info!(
+                        "Tự học: đổi số video theo hiệu quả: {}",
+                        learned
+                            .iter()
+                            .zip(&mix)
+                            .filter(|(a, b)| a.1 != b.1)
+                            .map(|(a, b)| format!("{} {}→{}", a.0, b.1, a.1))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    mix = learned;
+                }
+            }
+            let mut out = self.autopilot_mix(&mix, then).await?;
+            out.extend(self.autopilot_series(then).await);
+            return Ok(out);
         }
         let lang = if ap.language == "en" { "en" } else { "vi" };
         let seen: HashSet<String> = load_seen(&self.data_dir).into_keys().collect();
@@ -219,6 +247,9 @@ impl Engine {
             if let Some(p) = self.make_from_idea(&idea, &template, lang, then).await? {
                 out.push(p);
             }
+        }
+        if count.is_none() {
+            out.extend(self.autopilot_series(then).await);
         }
         let mut st = load_state(&self.data_dir);
         st.last_run = Local::now().to_rfc3339();
@@ -310,10 +341,9 @@ impl Engine {
         lang: &str,
         then: Option<&str>,
     ) -> Result<Option<Project>> {
-        let ap = &self.cfg.autopilot;
         let voice = Some(self.best_voice(lang));
         tracing::info!("Tự động: viết kịch bản \"{}\" ({template})", idea.title);
-        let mut p = match self.new_from_idea(idea, template, 50, voice, lang).await {
+        let p = match self.new_from_idea(idea, template, 50, voice, lang).await {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!("Tự động: bỏ qua \"{}\": {e:#}", idea.title);
@@ -321,10 +351,21 @@ impl Engine {
             }
         };
         mark_seen(&self.data_dir, &idea.source_url);
+        self.finish_auto(p, &idea.title, then).await.map(Some)
+    }
+
+    /// Video tự động vừa viết xong kịch bản: dựng (nếu bật) rồi làm việc sau (`then`)
+    pub(crate) async fn finish_auto(
+        &self,
+        mut p: Project,
+        title: &str,
+        then: Option<&str>,
+    ) -> Result<Project> {
+        let ap = &self.cfg.autopilot;
         p.auto = true;
         p.save(&self.data_dir)?;
         if !ap.render {
-            return Ok(Some(p));
+            return Ok(p);
         }
         let r = if ap.ab {
             self.render_ab(&p.id).await
@@ -333,7 +374,7 @@ impl Engine {
         };
         match r {
             Ok(x) => p = x,
-            Err(e) => tracing::warn!("Tự động: dựng \"{}\" lỗi: {e:#}", idea.title),
+            Err(e) => tracing::warn!("Tự động: dựng \"{title}\" lỗi: {e:#}"),
         }
         p = Project::load(&self.data_dir, &p.id).unwrap_or(p);
         p.auto = true;
@@ -342,7 +383,7 @@ impl Engine {
             match then {
                 Some("queue") => {
                     if self.queue_post(&p.id).is_ok() {
-                        tracing::info!("Đã xếp lịch đăng: {}", idea.title);
+                        tracing::info!("Đã xếp lịch đăng: {title}");
                     }
                 }
                 Some("review") => {
@@ -354,7 +395,7 @@ impl Engine {
                 None => self.after_auto_render(&p.id).await,
             }
         }
-        Ok(Some(p))
+        Ok(p)
     }
 }
 

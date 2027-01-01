@@ -139,6 +139,17 @@ impl Engine {
                 format!("Ưu tiên chủ đề: {}\n\n", hint.trim())
             }
         );
+        // tự học: cho AI biết video nào của kênh đang ăn khách
+        let learned = if self.cfg.autopilot.learn {
+            crate::stats::insights(&crate::project::Project::list(&self.data_dir))
+        } else {
+            String::new()
+        };
+        let user = if learned.is_empty() {
+            user
+        } else {
+            format!("{learned}\n\n{user}")
+        };
         let schema = json!({
             "type": "object", "additionalProperties": false, "required": ["ideas"],
             "properties": {"ideas": {"type": "array", "items": {
@@ -237,6 +248,20 @@ impl Engine {
         voice: Option<String>,
         lang: &str,
     ) -> Result<Project> {
+        self.new_from_idea_ex(idea, template, seconds, voice, lang, None)
+            .await
+    }
+
+    /// Như new_from_idea, `extra` = dặn thêm cho AI (loạt video)
+    pub async fn new_from_idea_ex(
+        &self,
+        idea: &Idea,
+        template: &str,
+        seconds: u32,
+        voice: Option<String>,
+        lang: &str,
+        extra: Option<&str>,
+    ) -> Result<Project> {
         let article = sources::article_text(&self.http, &idea.source_url, 3500).await;
         let topic = format!(
             "{}\nGóc kể chuyện: {}\nTin gốc: {} — {}\nNguồn: {}\n{}\nChỉ dùng thông tin có trong tin gốc / bài báo ở trên, không bịa số liệu.",
@@ -248,7 +273,7 @@ impl Engine {
             if article.is_empty() { String::new() } else { format!("Nội dung bài báo:\n{article}") }
         );
         let mut p = self
-            .new_project(&topic, template, seconds, voice, lang)
+            .new_project_ex(&topic, template, seconds, voice, lang, extra)
             .await?;
         // chủ đề hiển thị ngắn gọn
         p.topic = format!("{} (từ tin hot: {})", idea.title, idea.source_title);

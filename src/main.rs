@@ -104,6 +104,29 @@ enum Cmd {
     },
     /// Gửi video của dự án qua Telegram để duyệt
     SendTelegram { id: String },
+    /// Loạt video: không tham số = liệt kê; --add "Tên" --template it_tips --about "…" = thêm;
+    /// --next <id> = viết tập tiếp theo (thêm --render để dựng luôn)
+    Series {
+        #[arg(long)]
+        add: Option<String>,
+        #[arg(long, default_value = "it_tips")]
+        template: String,
+        #[arg(long, default_value = "")]
+        about: String,
+        #[arg(long)]
+        next: Option<String>,
+        /// Chủ đề tập này (trống = AI tự chọn)
+        #[arg(long)]
+        topic: Option<String>,
+        #[arg(long)]
+        render: bool,
+    },
+    /// Hiệu quả các video đã đăng (lượt xem, tỉ lệ xem hết, follow) và thể loại nên làm nhiều
+    Stats {
+        /// Lấy số liệu mới từ YouTube / Facebook / TikTok
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Chạy liên tục: bot Telegram + giờ tự động + giờ đăng (giống PagePilot)
     Bot,
     /// Kết nối kênh YouTube (mở trình duyệt đăng nhập Google)
@@ -333,6 +356,67 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::SendTelegram { id } => eng.send_for_review(&id).await?,
+        Cmd::Series {
+            add,
+            template,
+            about,
+            next,
+            topic,
+            render,
+        } => {
+            if let Some(name) = add {
+                let s = eng.save_series(shortpilot::series::Series {
+                    name,
+                    template,
+                    about,
+                    ..Default::default()
+                })?;
+                println!("Đã thêm loạt {} (id {})", s.name, s.id);
+            } else if let Some(id) = next {
+                let lang = if eng.cfg.autopilot.language == "en" {
+                    "en"
+                } else {
+                    "vi"
+                };
+                let secs = eng.cfg.video.target_seconds.max(30);
+                let p = eng
+                    .new_series_episode(&id, topic.as_deref(), secs, None, lang)
+                    .await?;
+                println!(
+                    "{} — {}",
+                    p.id,
+                    p.script
+                        .as_ref()
+                        .map(|s| s.title.clone())
+                        .unwrap_or_default()
+                );
+                if render {
+                    let p = eng.render(&p.id).await?;
+                    println!("{}", p.video.unwrap_or_default());
+                }
+            } else {
+                for s in eng.series_list() {
+                    println!(
+                        "{}  {}  ({}) tập tới {}  mỗi lượt {}",
+                        s.id,
+                        s.name,
+                        s.template,
+                        s.next.max(1),
+                        s.per_run
+                    );
+                }
+            }
+        }
+        Cmd::Stats { refresh } => {
+            if refresh {
+                let (n, notes) = eng.refresh_stats(true).await?;
+                println!("Cập nhật {n} bài đăng");
+                for x in notes {
+                    println!("⚠️ {x}");
+                }
+            }
+            println!("{}", eng.stats_text());
+        }
         Cmd::Bot => {
             use std::sync::Arc;
             let runner: Arc<dyn shortpilot::bot::Runner> =
@@ -386,6 +470,15 @@ async fn main() -> Result<()> {
                                 .await;
                         }
                     }
+                }
+                // số liệu video đã đăng: 6 giờ cập nhật 1 lần (để tự học)
+                if shortpilot::stats::due(&dir) {
+                    let e = Engine::open(&dir)?;
+                    tokio::spawn(async move {
+                        if let Err(err) = e.refresh_stats(false).await {
+                            tracing::warn!("Số liệu: {err:#}");
+                        }
+                    });
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             }

@@ -401,6 +401,8 @@ pub struct Autopilot {
     /// Số video từng thể loại mỗi lô / mỗi lượt tự động, vd {it_news = 2, repo_review = 1, toon3d = 1}.
     /// Trống = theo `per_run` (trộn repo + tin công nghệ)
     pub mix: std::collections::BTreeMap<String, usize>,
+    /// Tự học theo số liệu thật: thể loại hiệu quả được làm nhiều hơn, AI chọn chủ đề giống video ăn khách
+    pub learn: bool,
 }
 
 impl Default for Autopilot {
@@ -415,6 +417,7 @@ impl Default for Autopilot {
             news_template: "it_news".into(),
             hint: String::new(),
             mix: Default::default(),
+            learn: true,
         }
     }
 }

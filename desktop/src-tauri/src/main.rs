@@ -305,21 +305,72 @@ async fn new_project(
     seconds: u32,
     voice: Option<String>,
     language: Option<String>,
+    series: Option<String>,
 ) -> Result<Value, String> {
     let eng = st.engine()?;
     job(&st, "Viết kịch bản", async move {
-        eng.new_project(
-            &topic,
-            &template,
-            seconds,
-            voice,
-            language.as_deref().unwrap_or("vi"),
-        )
-        .await
+        let lang = language.as_deref().unwrap_or("vi");
+        match series.filter(|s| !s.is_empty()) {
+            // loạt video: chủ đề trống = AI tự chọn chủ đề hợp loạt
+            Some(sid) => {
+                eng.new_series_episode(&sid, Some(&topic), seconds, voice, lang)
+                    .await
+            }
+            None => {
+                eng.new_project(&topic, &template, seconds, voice, lang)
+                    .await
+            }
+        }
         .map(|p| json!(p))
         .map_err(err)
     })
     .await
+}
+
+/// Hiệu quả video đã đăng (số liệu đã lưu, không gọi mạng)
+#[tauri::command]
+fn stats_report(st: State<St>) -> Result<Value, String> {
+    Ok(st.engine()?.stats_report())
+}
+
+/// Lấy số liệu mới từ YouTube / Facebook / TikTok
+#[tauri::command]
+async fn refresh_stats(st: State<'_, St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let (n, notes) = eng.refresh_stats(true).await.map_err(err)?;
+    Ok(json!({"updated": n, "notes": notes, "report": eng.stats_report()}))
+}
+
+#[tauri::command]
+fn series_list(st: State<St>) -> Result<Value, String> {
+    let eng = st.engine()?;
+    let all = Project::list(&st.data_dir);
+    Ok(json!(eng
+        .series_list()
+        .into_iter()
+        .map(|s| {
+            let eps = all
+                .iter()
+                .filter(|p| p.series.as_deref() == Some(s.id.as_str()))
+                .count();
+            let mut v = json!(s);
+            v["episodes"] = json!(eps);
+            v
+        })
+        .collect::<Vec<_>>()))
+}
+
+#[tauri::command]
+fn save_series(st: State<St>, series: shortpilot::series::Series) -> Result<Value, String> {
+    st.engine()?
+        .save_series(series)
+        .map(|s| json!(s))
+        .map_err(err)
+}
+
+#[tauri::command]
+fn delete_series(st: State<St>, id: String) -> Result<(), String> {
+    st.engine()?.delete_series(&id).map_err(err)
 }
 
 #[tauri::command]
@@ -802,6 +853,16 @@ fn spawn_scheduler(app: tauri::AppHandle) {
                     }
                 }
             }
+            // số liệu video đã đăng: 6 giờ cập nhật 1 lần (để tự học)
+            if shortpilot::stats::due(&st.data_dir) {
+                if let Ok(e) = st.engine() {
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(err) = e.refresh_stats(false).await {
+                            tracing::warn!("Số liệu: {err:#}");
+                        }
+                    });
+                }
+            }
             if !eng.cfg.autopilot.enabled {
                 continue;
             }
@@ -1001,6 +1062,11 @@ fn main() {
             bot_pause: Arc::new(AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
+            stats_report,
+            refresh_stats,
+            series_list,
+            save_series,
+            delete_series,
             get_settings,
             save_settings,
             status,

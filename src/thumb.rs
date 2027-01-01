@@ -758,6 +758,16 @@ impl Engine {
                 d
             }
         };
+        // loạt video: nhãn trên cùng là tên loạt + số tập
+        if let (Some(sid), Some(ep)) = (p.series.as_deref(), p.episode) {
+            if let Some(s) = crate::series::get(&self.data_dir, sid) {
+                let t = if p.language == "en" { "EP" } else { "TẬP" };
+                d.kicker = clip_chars(
+                    &strip_symbols(&format!("{} · {t} {ep}", s.name)).to_uppercase(),
+                    30,
+                );
+            }
+        }
         // chữ người dùng sửa tay
         if let Some(t) = p.thumb_text.as_deref().filter(|t| !t.trim().is_empty()) {
             let (a, b) = split_headline(&strip_symbols(t));

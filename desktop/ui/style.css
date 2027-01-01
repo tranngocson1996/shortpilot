@@ -195,3 +195,13 @@ input[type=time] { width: auto; color-scheme: light dark; }
 .switch input:focus-visible + .knob { outline: 2px solid var(--brand); outline-offset: 2px; }
 .switch .sw-txt { font-size: 13px; color: var(--muted); min-width: 26px; }
 label.clickable { cursor: pointer; }
+
+/* hiệu quả video */
+.stats-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.stats-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 6px; }
+.stats-table td { padding: 6px; border-top: 1px solid color-mix(in srgb, var(--muted) 20%, transparent); }
+.stats-table td.num, .stats-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.score-up { color: var(--success); font-weight: 700; }
+.score-down { color: var(--danger); font-weight: 700; }
+.series-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid color-mix(in srgb, var(--muted) 20%, transparent); flex-wrap: wrap; }
+.series-row .grow { flex: 1; min-width: 180px; }
