@@ -523,7 +523,7 @@ function publishCard(p) {
   return `<div class="card" id="pub-card"><h3>Đăng lên</h3>${rows}${errs}${notes}
     <div class="row" style="gap:10px;align-items:flex-start;margin-top:10px">${thumb}
       <div style="flex:1;min-width:0"><label class="inline small"><input type="checkbox" id="pb-usethumb" ${CFG.publish?.thumbnail !== false ? "checked" : ""}>Kèm ảnh bìa</label>
-        <input type="text" id="pb-ttext" value="${esc(p.thumb_text || cur.headline || "")}" placeholder="Dòng trắng|dòng vàng" style="width:100%;margin-top:6px" title="Chữ trên ảnh bìa. Dấu | tách phần chữ trắng và phần nền vàng">
+        <input type="text" id="pb-ttext" value="${esc(p.thumb_text || cur.headline || "")}" placeholder="Để trống = AI thiết kế lại (tít, hình, màu mới)" style="width:100%;margin-top:6px" title="Tít ảnh bìa: dòng 1|dòng màu. Xoá trống rồi bấm tạo lại để AI thiết kế mẫu khác">
         <button class="btn" id="pb-remake" style="margin-top:6px">Tạo lại ảnh bìa</button></div></div>
     <div class="row wrap" style="margin-top:10px">
       <button class="btn primary" id="pb-go" ${PUB.connected.length ? "" : "disabled"}>Đăng ngay</button>
@@ -915,6 +915,7 @@ async function renderSettings() {
       ${field("Nhạc của tôi", "video.music", "text", { placeholder: "File hoặc thư mục nhạc", after: `<div class="row" style="margin-top:6px"><button class="btn" id="m-file">Chọn file…</button><button class="btn" id="m-dir">Chọn thư mục…</button></div>`, help: "Thư mục nhiều bài: AI chọn theo tên file, nên đặt tên gợi tả (vd: vui-nhon-ukulele.mp3). Chỉ dùng nhạc miễn phí bản quyền: YouTube Audio Library và Pixabay Music không cho app tự tải, bạn tải về rồi thả vào thư mục này." })}
       ${field("Âm lượng nhạc", "video.music_volume", "range", { min: 0, max: 0.5, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
       ${field("Hiệu ứng âm thanh", "video.sfx", "checkbox", { help: "Whoosh khi chuyển cảnh, pop khi hiện ý mới, tiếng gõ phím khi hiện code. Muốn dùng âm thanh riêng: thả file whoosh / pop / click / boom / ding (.wav/.mp3) vào thư mục sfx trong thư mục dữ liệu." })}
+      ${field("Bộ âm thanh", "video.sfx_style", "select", { options: [["auto", "Tự động: mỗi video một bộ hợp thể loại"], ["tech", "Công nghệ (bíp số, gõ phím)"], ["toon", "Hoạt hình (bong bóng, xylophone)"], ["cine", "Điện ảnh (whoosh trầm, boom vang)"], ["soft", "Nhẹ nhàng (tối giản)"], ["retro", "Game 8-bit"]], help: "Cả video dùng chung một bộ cho liền mạch; Tự động thì video sau đổi bộ khác cho đỡ nhàm. Âm thanh riêng: thả file vào sfx/<tên bộ>/ (vd sfx/cine/boom.wav)." })}
       ${field("Âm lượng hiệu ứng", "video.sfx_volume", "range", { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" })}
       ${field("Thanh tiến độ", "video.progress_bar", "checkbox", { help: "Thanh mảnh chạy ở mép trên, giúp người xem biết còn bao lâu" })}
       ${field("Giao diện", "video.theme", "select", { options: [["auto", "Tự động (mỗi thể loại một kiểu)"], ["light", "Sáng: nền kem kiểu biên tập"], ["dark", "Tối"]], help: "Sáng: nền kem, chữ đậm, 1 màu nhấn đỏ đô như các video viral dạng \"7 repo GitHub\". Thể loại Top N repo và Công cụ AI luôn sáng ở chế độ Tự động. Hoạt hình 3D giữ nguyên." })}

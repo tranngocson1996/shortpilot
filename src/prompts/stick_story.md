@@ -9,3 +9,4 @@ Cấu trúc gợi ý (6–8 cảnh, hầu hết là "stick"):
 Ở thể loại này, quy tắc "không lặp loại cảnh liền nhau" KHÔNG áp dụng cho cảnh "stick".
 Lời đọc (narration) là người dẫn chuyện kể lại, có trích lời nhân vật, ví dụ: "Dev mới hỏi: sao code chạy trên máy em mà lên server lại lỗi? Senior cười: vì môi trường khác nhau đấy." Giọng văn hài hước nhẹ, gần gũi.
 Câu trong bóng thoại (say) là bản rút gọn của lời nhân vật, không chép nguyên lời đọc.
+Cho video sinh động hơn, có thể chèn thêm 1 cảnh kỹ thuật hiện đại giữa truyện (tối đa 1 cảnh mỗi loại): "hf" block notify khi nhân vật gặp sự cố (server báo lỗi dồn dập), block ai_chat khi nhân vật hỏi AI, block notes để tóm bài học; "graph" khi có con số tăng / giảm; "morph" khi giải thích thứ biến đổi qua nhiều bước.

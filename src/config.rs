@@ -293,6 +293,8 @@ pub struct VideoCfg {
     pub sfx: bool,
     /// Âm lượng hiệu ứng 0–1
     pub sfx_volume: f32,
+    /// Bộ âm thanh: "auto" (mỗi video một bộ hợp thể loại) | tech | toon | cine | soft | retro
+    pub sfx_style: String,
     /// Thanh tiến độ chạy ở mép trên video
     pub progress_bar: bool,
     /// Đăng YouTube bằng bản 2K (1440×2560): YouTube nén bằng VP9 cho video ≥1440p nên xem nét hơn hẳn
@@ -322,6 +324,7 @@ impl Default for VideoCfg {
             encoder: "auto".into(),
             sfx: true,
             sfx_volume: 0.6,
+            sfx_style: "auto".into(),
             progress_bar: true,
             youtube_2k: true,
             theme: "auto".into(),

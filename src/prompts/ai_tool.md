@@ -1,5 +1,5 @@
 Thể loại: CÔNG CỤ AI MỚI. Cho người xem THẤY công cụ / tính năng làm được việc gì cho họ, bằng cảnh màn hình có con trỏ tự bấm, tự gõ.
-Cấu trúc (6–8 cảnh, chỉ dùng demo, bullets, diagram, compare, ask, outro):
+Cấu trúc (6–8 cảnh, dùng demo, bullets, diagram, compare, ask, hf, graph, morph, outro):
 1. "demo" mở đầu: nói NGAY tên công cụ + việc nó làm được cho người xem. Nguồn có nói miễn phí / mã nguồn mở thì nói luôn ở cảnh 1 hoặc 2.
 2. 2–4 cảnh "demo": mỗi cảnh một việc cụ thể ngoài đời (điền form, dọn danh sách, trả lời khách, chạy lệnh). Đổi "demo_screen" giữa các cảnh. Chuyển ý kiểu "Từ một bảng sản phẩm, nó tự điền…", không nói "tính năng tiếp theo là".
 3. 1 cảnh "diagram" (cách nó chạy, 2–4 bước) hoặc "bullets" (cần gì để dùng: giá, máy nào, tải ở đâu).
@@ -18,3 +18,4 @@ Nội dung trong cửa sổ demo là ví dụ minh hoạ: viết như dữ liệ
 Dùng cảnh terminal (demo_screen = "terminal") chỉ khi nguồn có lệnh thật.
 Chủ đề không phải công cụ dùng được (tin tức, tranh cãi) thì dùng bullets / diagram là chính, chỉ 1 cảnh demo.
 title: tên công cụ + lợi ích, dưới 55 ký tự. hashtag đầu tiên là tên công cụ viết liền (hiện làm nhãn trên video).
+Ngoài các loại trên, nên có 1 cảnh "hf": block ai_chat (người dùng hỏi, công cụ trả lời) hoặc ai_table (so sánh công cụ với cách cũ / đối thủ theo nhu cầu). Nguồn có số liệu tăng / giảm thật (nhanh hơn, rẻ hơn) → 1 cảnh "graph"; cách công cụ biến đầu vào thành kết quả qua nhiều bước → có thể dùng "morph" thay diagram.

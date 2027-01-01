@@ -252,7 +252,7 @@ fn get_project(st: State<St>, id: String) -> Result<Value, String> {
     let cover = dir.join("cover.jpg");
     let thumb = dir.join("thumb.jpg");
     Ok(
-        json!({"project": p, "dir": dir, "cover": cover.exists().then_some(cover), "thumb": thumb.exists().then_some(thumb), "headline": shortpilot::thumb::headline(&p)}),
+        json!({"project": p, "dir": dir, "cover": cover.exists().then_some(cover), "thumb": thumb.exists().then_some(thumb), "headline": shortpilot::thumb::headline(&p, &dir)}),
     )
 }
 
@@ -745,6 +745,10 @@ async fn make_thumb(st: State<'_, St>, id: String, text: String) -> Result<Strin
     let mut p = Project::load(&st.data_dir, &id).map_err(err)?;
     p.thumb_text = Some(text.trim().to_string()).filter(|t| !t.is_empty());
     p.save(&st.data_dir).map_err(err)?;
+    // để trống chữ = nhờ AI thiết kế lại từ đầu (tít, hình, màu mới)
+    if p.thumb_text.is_none() {
+        let _ = std::fs::remove_file(p.dir(&st.data_dir).join("thumb.json"));
+    }
     let eng = st.engine()?;
     let f = eng.make_thumbnail(&id).await.map_err(err)?;
     Ok(f.to_string_lossy().to_string())

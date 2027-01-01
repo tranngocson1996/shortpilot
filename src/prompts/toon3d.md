@@ -8,3 +8,4 @@ Cấu trúc gợi ý (6–8 cảnh):
 4. Cảnh "outro".
 Bối cảnh gợi ý: công nghệ → office / server_room; đời sống → home / street / park; trường học → classroom (items là các ý viết lên bảng); vũ trụ, địa lý → space / globe; sự kiện, thông báo → stage.
 Mỗi cảnh đổi camera khác cảnh trước. Narration là người dẫn chuyện kể lại, có thể trích lời nhân vật. Giọng văn kể chuyện cuốn hút, có twist hoặc chi tiết bất ngờ.
+Cho video sinh động hơn, có thể chèn 1 cảnh kỹ thuật hiện đại (tối đa 1 cảnh mỗi loại): "hf" block notify (điện thoại nhận thông báo dồn dập: tin nhắn, cảnh báo, tin nóng), block ai_chat (nhân vật hỏi AI), block notes (tóm bài học viết tay); "graph" khi câu chuyện có con số tăng / giảm; "morph" khi kể một thứ biến đổi qua nhiều giai đoạn.

@@ -255,21 +255,27 @@ const K_IT: &[&str] = &[
     "outro",
 ];
 const K_NEWS: &[&str] = &[
-    "hook", "bullets", "diagram", "compare", "stock", "graph", "outro",
+    "hook", "bullets", "diagram", "compare", "stock", "graph", "morph", "hf", "outro",
 ];
 const K_LIST: &[&str] = &["list_intro", "list_item", "list_outro"];
-const K_STICK: &[&str] = &["stick", "diagram", "code", "outro"];
-const K_TOON: &[&str] = &["toon", "diagram", "compare", "outro"];
+const K_STICK: &[&str] = &["stick", "diagram", "code", "graph", "morph", "hf", "outro"];
+const K_TOON: &[&str] = &[
+    "toon", "diagram", "compare", "graph", "morph", "hf", "outro",
+];
 const K_REPO: &[&str] = &[
     "repo_intro",
     "readme",
     "usecase",
     "ask",
     "terminal",
+    "hf",
+    "graph",
     "outro",
 ];
 
-const K_TOOL: &[&str] = &["demo", "bullets", "diagram", "compare", "ask", "outro"];
+const K_TOOL: &[&str] = &[
+    "demo", "bullets", "diagram", "compare", "ask", "graph", "morph", "hf", "outro",
+];
 
 const MALE: &str = "vi-VN-NamMinhNeural";
 
@@ -550,7 +556,20 @@ fn system_prompt(cfg: &Config, t: &Template, seconds: u32, lang: &str) -> String
         .map(|(_, d)| format!("- {d}"))
         .collect::<Vec<_>>()
         .join("\n");
-    format!("{base}\n{}", t.guide)
+    // mọi thể loại có cảnh hiện đại (HyperFrames / Manim) đều phải dùng ít nhất 1 cảnh
+    let modern: Vec<&str> = ["hf", "graph", "morph"]
+        .into_iter()
+        .filter(|k| t.kinds.contains(k))
+        .collect();
+    let must = if modern.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nBẮT BUỘC: video có đúng 1 cảnh hiện đại thuộc loại {} (chọn loại hợp nội dung nhất: hf cho điện thoại / hỏi AI / thông báo / ghi chú, graph cho con số tăng giảm, morph cho thứ biến đổi qua nhiều bước), tối đa 2 cảnh hiện đại và mỗi loại tối đa 1 cảnh. Các cảnh còn lại vẫn dùng loại chính của thể loại.",
+            modern.join(" / ")
+        )
+    };
+    format!("{base}\n{}{must}", t.guide)
         .replace("{icons}", &crate::icons::GENERIC.join(", "))
         .replace("{kinds}", &kinds)
 }
@@ -603,6 +622,7 @@ pub async fn write(
             None => {
                 let mut script = script;
                 fill_demos(llm, cfg, &t, &mut script, topic, lang).await;
+                fill_modern(llm, cfg, &t, &mut script, lang).await;
                 fill_hooks(llm, cfg, &t, &mut script, lang).await;
                 // hook A làm cảnh mở đầu
                 let script = if script.hooks.is_empty() {
@@ -622,6 +642,7 @@ pub async fn write(
     let (mut script, provider) =
         last.ok_or_else(|| anyhow::anyhow!("AI không viết được kịch bản"))?;
     fill_demos(llm, cfg, &t, &mut script, topic, lang).await;
+    fill_modern(llm, cfg, &t, &mut script, lang).await;
     fill_hooks(llm, cfg, &t, &mut script, lang).await;
     let script = if script.hooks.is_empty() {
         script
@@ -629,6 +650,145 @@ pub async fn write(
         script.with_hook(0)
     };
     Ok((script, provider))
+}
+
+/// Model nhỏ hay bỏ qua cảnh hiện đại: kịch bản chưa có cảnh hf / graph / morph thì hỏi riêng (lượt gọi nhỏ)
+/// để đổi 1 cảnh ở giữa thành cảnh hợp nhất, giữ ý lời đọc. Lỗi thì giữ nguyên kịch bản.
+async fn fill_modern(llm: &Llm, cfg: &Config, t: &Template, s: &mut Script, lang: &str) {
+    let modern: Vec<&str> = ["hf", "graph", "morph"]
+        .into_iter()
+        .filter(|k| t.kinds.contains(k))
+        .collect();
+    // quá 1 cảnh mỗi loại (AI viết lại vẫn chưa sửa): cảnh thừa đổi thành gạch đầu dòng
+    for k in ["hf", "graph", "morph"] {
+        let mut seen = false;
+        for sc in s.scenes.iter_mut().filter(|x| x.kind == k) {
+            if seen {
+                sc.kind = "bullets".into();
+                sc.items = sc
+                    .items
+                    .iter()
+                    .skip(usize::from(k == "hf"))
+                    .map(|x| x.split('|').next().unwrap_or("").trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .take(4)
+                    .collect();
+                sc.setting.clear();
+            }
+            seen = true;
+        }
+    }
+    if modern.is_empty() || s.scenes.iter().any(|x| modern.contains(&x.kind.as_str())) {
+        return;
+    }
+    let n = s.scenes.len();
+    let cands: Vec<usize> = (1..n.saturating_sub(1))
+        .filter(|&i| !matches!(s.scenes[i].kind.as_str(), "outro" | "hook" | "ask"))
+        .collect();
+    if cands.is_empty() {
+        return;
+    }
+    let list: String = cands
+        .iter()
+        .map(|&i| {
+            let x = &s.scenes[i];
+            format!(
+                "{i}. [{}] lời đọc: {} | chữ: {}",
+                x.kind, x.narration, x.text
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let docs: String = KIND_DOC
+        .iter()
+        .filter(|(k, _)| modern.contains(k))
+        .map(|(_, d)| format!("- {d}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let language = if lang == "en" {
+        "English (US)"
+    } else {
+        "tiếng Việt"
+    };
+    let system = format!(
+        "Bạn biên tập kịch bản video ngắn. Chọn ĐÚNG 1 cảnh trong danh sách (số thứ tự) để đổi thành cảnh hiện đại cho video sinh động, chọn cảnh mà nội dung hợp nhất (điện thoại nhận thông báo, hỏi AI, ghi chú bài học, con số tăng giảm, thứ biến đổi qua nhiều bước). Viết lại cảnh đó theo đúng mô tả loại cảnh bên dưới, giữ ý của lời đọc cũ (lời đọc mới dài gần bằng lời cũ), bằng {language}.\nCác loại cảnh:\n{docs}\nkind = hf thì điền block; kind = graph thì điền curve; không dùng thì để \"\"."
+    );
+    let schema = serde_json::json!({"type": "object", "additionalProperties": false,
+    "required": ["index", "kind", "block", "curve", "text", "items", "narration"],
+    "properties": {
+        "index": {"type": "integer"},
+        "kind": {"type": "string", "enum": modern},
+        "block": {"type": "string"}, "curve": {"type": "string"},
+        "text": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "string"}},
+        "narration": {"type": "string"}
+    }});
+    let r = llm
+        .ask_json(Ask {
+            model: &cfg.models.writer,
+            system: &system,
+            user: format!("Tiêu đề: {}\n\nCác cảnh có thể đổi:\n{list}", s.title),
+            effort: "low",
+            schema: Some(schema),
+            tools: None,
+        })
+        .await;
+    let v = match r {
+        Ok((v, _)) => v,
+        Err(e) => {
+            tracing::warn!("Không thêm được cảnh hiện đại: {e:#}");
+            return;
+        }
+    };
+    let idx = v["index"].as_u64().unwrap_or(0) as usize;
+    let idx = if cands.contains(&idx) {
+        idx
+    } else {
+        cands[cands.len() / 2]
+    };
+    let str_of = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+    let mut sc = s.scenes[idx].clone();
+    sc.kind = str_of("kind");
+    sc.text = str_of("text");
+    sc.items = v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+        .filter(|x| !x.is_empty())
+        .collect();
+    let narration = str_of("narration");
+    if narration.split_whitespace().count() >= 6 {
+        sc.narration = narration;
+    }
+    sc.setting = match sc.kind.as_str() {
+        "hf" => str_of("block").to_lowercase(),
+        "graph" => str_of("curve").to_lowercase(),
+        _ => String::new(),
+    };
+    let ok = match sc.kind.as_str() {
+        "hf" => crate::hf::BLOCK_IDS.contains(&sc.setting.as_str()) && sc.items.len() >= 2,
+        "graph" => {
+            if !CURVES.contains(&sc.setting.as_str()) {
+                sc.setting = "up".into();
+            }
+            sc.items.len() >= 2
+        }
+        "morph" => sc.items.len() >= 2,
+        _ => false,
+    };
+    if !ok || sc.text.is_empty() {
+        tracing::warn!("Cảnh hiện đại AI viết chưa đạt, giữ nguyên kịch bản");
+        return;
+    }
+    sc.actors.clear();
+    tracing::info!(
+        "Đổi cảnh {} thành cảnh {} ({})",
+        idx + 1,
+        sc.kind,
+        sc.setting
+    );
+    s.scenes[idx] = sc;
 }
 
 /// Bỏ hook chép câu ví dụ trong hướng dẫn hoặc quá dài
@@ -924,6 +1084,30 @@ fn problems(s: &Script, t: &Template, seconds: u32) -> Option<String> {
                 "cần ít nhất 2 cảnh readme (có focus trích nguyên văn README) và 1 cảnh usecase"
                     .into(),
             );
+        }
+    }
+    // cảnh hiện đại: mỗi loại tối đa 1 cảnh, phần lớn video vẫn là cảnh chính của thể loại
+    let n = |k: &str| s.scenes.iter().filter(|x| x.kind == k).count();
+    for k in ["hf", "graph", "morph"] {
+        if n(k) > 1 {
+            return Some(format!(
+                "có {} cảnh \"{k}\", mỗi video tối đa 1 cảnh loại này; các cảnh còn lại dùng loại khác",
+                n(k)
+            ));
+        }
+    }
+    let main = match t.id {
+        "toon3d" | "drama_story" => Some("toon"),
+        "stick_story" => Some("stick"),
+        "ai_tool" => Some("demo"),
+        _ => None,
+    };
+    if let Some(m) = main {
+        if n(m) * 2 < body.saturating_sub(1) {
+            return Some(format!(
+                "chỉ có {} cảnh \"{m}\"; thể loại này phần lớn cảnh phải là \"{m}\"",
+                n(m)
+            ));
         }
     }
     if s.scenes

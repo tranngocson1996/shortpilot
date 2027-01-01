@@ -81,6 +81,16 @@ Học từ video viral “7 repo GitHub làm video” (trang dựng `src/list/li
   `brew install cairo pkg-config`. Không cài được thì dùng bản mô phỏng trong `list.html`.
 - Tắt / bật 2 phần trên trong Cài đặt → Video.
 
+## Âm thanh và ảnh bìa
+
+- **Bộ âm thanh**: 5 bộ tự tổng hợp bằng ffmpeg (công nghệ, hoạt hình, điện ảnh, nhẹ nhàng, game 8-bit). Mỗi video
+  dùng trọn một bộ cho liền mạch; chế độ Tự động chọn bộ hợp thể loại và đổi bộ giữa các video. Âm thanh riêng: thả
+  file vào `<dữ liệu>/sfx/<tên bộ>/` (vd `sfx/cine/boom.wav`).
+- **Ảnh bìa**: AI đang dùng (LM Studio, Claude…) làm designer: viết tít 2 dòng, nhãn vàng, chọn logo hãng, biểu
+  tượng 3D và bảng màu (lưu ở `thumb.json`). Hình 3D là Fluent Emoji (Microsoft), logo từ bộ SVG Logos, tải qua
+  Iconify rồi lưu đệm. Hoạt hình 3D / người que lấy nhân vật từ khung hình trong video. LM Studio hiện chỉ chạy mô
+  hình chữ và đọc ảnh, chưa vẽ ảnh, nên hình được ghép từ các bộ biểu tượng này.
+
 ## Đăng bài & bot Telegram (giống PagePilot)
 
 Kết nối trong **Cài đặt → Kênh đăng**:
@@ -188,6 +198,8 @@ dùng cho sản phẩm phái sinh.
   Prime, Permanent Marker (OFL) đi kèm block.
 - GSAP (`src/hf/gsap.min.js`): © GreenSock / Webflow, giấy phép GSAP Standard “no charge”.
 - Manim Community (MIT), uv (Apache-2.0 / MIT), Node.js (MIT): tải khi cần, không nằm trong app.
+- Be Vietnam Pro (`src/thumb/`, font ảnh bìa): SIL Open Font License 1.1, xem `src/thumb/OFL-BeVietnamPro.txt`.
+- Fluent Emoji (Microsoft, MIT) và SVG Logos (CC0): tải qua Iconify khi tạo ảnh bìa, không nằm trong app.
 
 
 - three.js (MIT) — `src/toon/three.*.min.js`

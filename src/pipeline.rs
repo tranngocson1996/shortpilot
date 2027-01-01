@@ -1092,8 +1092,9 @@ impl Engine {
         // 6. Hiệu ứng âm thanh
         let sfx_wav = work.join("sfx.wav");
         let has_sfx = if self.cfg.video.sfx {
-            tracing::info!("Ghép hiệu ứng âm thanh ({} tiếng)", events.len());
-            let files = sfx::ensure(&ff, &self.data_dir).await?;
+            let pack = sfx::pick(&self.cfg.video.sfx_style, &p.template, &p.id);
+            tracing::info!("Ghép hiệu ứng âm thanh ({} tiếng, bộ {pack})", events.len());
+            let files = sfx::ensure(&ff, &self.data_dir, pack).await?;
             sfx::build_track(
                 &ff,
                 &files,
