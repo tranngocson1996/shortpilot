@@ -4,9 +4,32 @@ use crate::claude::{Ask, Claude};
 use crate::config::LlmProvider;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Số tác vụ (Llm) đang dùng model trên máy. Về 0 là nhả RAM.
+static LOCAL_USERS: AtomicUsize = AtomicUsize::new(0);
+/// Tăng mỗi khi có tác vụ mới dùng model → lịch nhả cũ tự bỏ
+static LOCAL_GEN: AtomicU64 = AtomicU64::new(0);
+/// Model do ShortPilot nạp: (địa chỉ Ollama, hoặc rỗng nếu là LM Studio; tên model)
+static LOADED: Mutex<Option<HashSet<(String, String)>>> = Mutex::new(None);
+/// Không nạp và nhả model cùng lúc
+static LOCAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Chờ chừng này sau tác vụ cuối rồi mới nhả: làm tiếp ngay thì khỏi nạp lại
+const RELEASE_AFTER: Duration = Duration::from_secs(30);
+/// LM Studio tự nhả sau 15 phút không dùng (TTL); quá mốc này phải xem lại model còn không
+const LMS_RECHECK: Duration = Duration::from_secs(14 * 60);
+const LMS_CONTEXT: u64 = 16384;
+
+fn remember_loaded(root: &str, model: &str) {
+    LOADED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashSet::new)
+        .insert((root.to_string(), model.to_string()));
+}
 
 pub struct Llm {
     claude: Claude,
@@ -20,8 +43,94 @@ pub struct Llm {
     bad_models: Mutex<HashMap<(String, String), chrono::DateTime<chrono::Local>>>,
     /// nhà đã hết lượt / lỗi xác thực hôm nay → bỏ qua tới hết ngày
     exhausted: Mutex<HashMap<String, chrono::NaiveDate>>,
-    /// LM Studio: model đã nạp sẵn với ngữ cảnh 16K trong lần chạy này
-    lms_loaded: Mutex<std::collections::HashSet<String>>,
+    /// LM Studio: model đã nạp sẵn với ngữ cảnh 16K, kèm lần dùng gần nhất
+    lms_loaded: Mutex<HashMap<String, Instant>>,
+    /// tác vụ này có dùng model trên máy (đã tính vào LOCAL_USERS)
+    uses_local: AtomicBool,
+}
+
+/// Mỗi tác vụ mở một Engine riêng; xong, lỗi hay bị huỷ thì Llm đều bị drop → hẹn nhả RAM ở đây
+impl Drop for Llm {
+    fn drop(&mut self) {
+        if !self.uses_local.load(Ordering::SeqCst) {
+            return;
+        }
+        if LOCAL_USERS.fetch_sub(1, Ordering::SeqCst) != 1 {
+            return;
+        }
+        let gen = LOCAL_GEN.load(Ordering::SeqCst);
+        // luồng riêng: lúc drop có thể không còn ở trong tokio
+        std::thread::spawn(move || {
+            std::thread::sleep(RELEASE_AFTER);
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                rt.block_on(release_local(gen));
+            }
+        });
+    }
+}
+
+/// Nhả các model ShortPilot đã nạp, trừ khi từ lúc hẹn tới giờ đã có tác vụ khác dùng
+async fn release_local(gen: u64) {
+    let _lock = LOCAL_LOCK.lock().await;
+    if LOCAL_USERS.load(Ordering::SeqCst) != 0 || LOCAL_GEN.load(Ordering::SeqCst) != gen {
+        return;
+    }
+    let models = LOADED.lock().unwrap().take().unwrap_or_default();
+    for (root, model) in models {
+        if !root.is_empty() {
+            let _ = reqwest::Client::new()
+                .post(format!("{root}/api/generate"))
+                .timeout(Duration::from_secs(20))
+                .json(&json!({"model": model, "keep_alive": 0}))
+                .send()
+                .await;
+            continue;
+        }
+        let list = lms_models().await;
+        // app khác đang hỏi model này thì để yên, LM Studio tự nhả sau 15 phút
+        for id in lms_idle_ids(&list, &model) {
+            match run_lms(&["unload", &id], 60).await {
+                Ok(_) => tracing::info!("LM Studio: xong việc, đã nhả RAM ({id})"),
+                Err(e) => tracing::warn!("LM Studio: không nhả được RAM: {e:#}"),
+            }
+        }
+    }
+}
+
+/// Model đang nạp trong LM Studio (`lms ps --json`); không đọc được thì coi như rỗng
+async fn lms_models() -> Value {
+    let text = run_lms(&["ps", "--json"], 30).await.unwrap_or_default();
+    let start = text.find('[').unwrap_or(0);
+    serde_json::Deserializer::from_str(&text[start..])
+        .into_iter::<Value>()
+        .next()
+        .and_then(|v| v.ok())
+        .unwrap_or(Value::Null)
+}
+
+fn lms_is(m: &Value, model: &str) -> bool {
+    m["identifier"] == model || m["modelKey"] == model
+}
+
+/// Model đã nạp sẵn với ngữ cảnh đủ lớn → dùng luôn, khỏi nạp lại
+fn lms_ready(list: &Value, model: &str) -> bool {
+    list.as_array().into_iter().flatten().any(|m| {
+        m["identifier"] == model && m["contextLength"].as_u64().unwrap_or(0) >= LMS_CONTEXT
+    })
+}
+
+fn lms_idle_ids(list: &Value, model: &str) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            lms_is(m, model) && m["status"] == "idle" && m["queued"].as_u64().unwrap_or(0) == 0
+        })
+        .filter_map(|m| m["identifier"].as_str().map(String::from))
+        .collect()
 }
 
 pub struct Answer {
@@ -324,7 +433,8 @@ impl Llm {
             resolved: Mutex::new(HashMap::new()),
             bad_models: Mutex::new(HashMap::new()),
             exhausted: Mutex::new(HashMap::new()),
-            lms_loaded: Mutex::new(std::collections::HashSet::new()),
+            lms_loaded: Mutex::new(HashMap::new()),
+            uses_local: AtomicBool::new(false),
         }
     }
 
@@ -630,19 +740,41 @@ impl Llm {
     /// LM Studio nạp model theo yêu cầu với ngữ cảnh mặc định ~4K → tự nạp trước bằng `lms` với 16K
     async fn ensure_lmstudio_loaded(&self, p: &LlmProvider, model: &str) {
         let key = format!("{}|{model}", p.name);
-        if self.lms_loaded.lock().unwrap().contains(&key) {
+        self.use_local();
+        let fresh = || {
+            let mut l = self.lms_loaded.lock().unwrap();
+            match l.get_mut(&key) {
+                Some(t) if t.elapsed() < LMS_RECHECK => {
+                    *t = Instant::now();
+                    true
+                }
+                _ => false,
+            }
+        };
+        if fresh() {
+            return;
+        }
+        let _lock = LOCAL_LOCK.lock().await;
+        // lượt hỏi khác vừa nạp xong trong lúc chờ
+        if fresh() {
             return;
         }
         // máy vừa khởi động lại thì máy chủ LM Studio chưa chạy → bật (đã chạy thì lệnh này không làm gì)
         let _ = run_lms(&["server", "start"], 60).await;
+        if lms_ready(&lms_models().await, model) {
+            self.lms_loaded.lock().unwrap().insert(key, Instant::now());
+            return;
+        }
         let _ = run_lms(&["unload", "--all"], 60).await;
+        // ghi trước khi nạp: bị huỷ giữa chừng thì vẫn nhả được
+        remember_loaded("", model);
         // --ttl 900: không dùng 15 phút thì LM Studio tự nhả RAM (lưới an toàn nếu ShortPilot bị tắt ngang)
         match run_lms(
             &[
                 "load",
                 model,
                 "--context-length",
-                "16384",
+                &LMS_CONTEXT.to_string(),
                 "--ttl",
                 "900",
                 "--yes",
@@ -656,37 +788,14 @@ impl Llm {
                 tracing::warn!("LM Studio: không nạp sẵn được {model}, dùng nạp tự động: {e:#}")
             }
         }
-        self.lms_loaded.lock().unwrap().insert(key);
+        self.lms_loaded.lock().unwrap().insert(key, Instant::now());
     }
 
-    /// Nhả RAM model chạy trên máy (gọi sau khi viết xong lô)
-    pub async fn release(&self) {
-        for p in &self.providers {
-            if is_lmstudio(&p.base_url) && !self.lms_loaded.lock().unwrap().is_empty() {
-                match run_lms(&["unload", "--all"], 60).await {
-                    Ok(_) => tracing::info!("LM Studio: đã nhả RAM"),
-                    Err(e) => tracing::warn!("LM Studio: không nhả được RAM: {e:#}"),
-                }
-                self.lms_loaded.lock().unwrap().clear();
-            }
-            if is_ollama(&p.base_url) {
-                let models = self
-                    .resolved
-                    .lock()
-                    .unwrap()
-                    .get(&p.name)
-                    .cloned()
-                    .unwrap_or_default();
-                for m in models {
-                    let _ = self
-                        .http
-                        .post(format!("{}/api/generate", ollama_root(&p.base_url)))
-                        .timeout(Duration::from_secs(20))
-                        .json(&json!({"model": m, "keep_alive": 0}))
-                        .send()
-                        .await;
-                }
-            }
+    /// Ghi nhận tác vụ này đang dùng model trên máy (tới khi Llm bị drop)
+    fn use_local(&self) {
+        if !self.uses_local.swap(true, Ordering::SeqCst) {
+            LOCAL_GEN.fetch_add(1, Ordering::SeqCst);
+            LOCAL_USERS.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -699,6 +808,12 @@ impl Llm {
         user: &str,
         json_mode: bool,
     ) -> std::result::Result<(String, String), Fail> {
+        self.use_local();
+        {
+            // đang nhả dở thì chờ xong rồi mới hỏi
+            let _lock = LOCAL_LOCK.lock().await;
+            remember_loaded(&ollama_root(&p.base_url), model);
+        }
         let mut body = json!({
             "model": model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -898,6 +1013,36 @@ impl Llm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lms_reuse_and_release() {
+        let m = |id: &str, ctx: u64, st: &str| json!({"identifier": id, "modelKey": "gemma", "contextLength": ctx, "status": st, "queued": 0});
+        // đủ ngữ cảnh mới dùng lại
+        assert!(lms_ready(&json!([m("gemma", 16384, "idle")]), "gemma"));
+        assert!(!lms_ready(&json!([m("gemma", 4096, "idle")]), "gemma"));
+        assert!(!lms_ready(&json!([m("gemma", 16384, "idle")]), "qwen"));
+        assert!(!lms_ready(&Value::Null, "gemma"));
+        // chỉ nhả đúng model của mình và khi đang rảnh
+        let list = json!([m("gemma", 16384, "idle"), m("gemma:2", 4096, "generating")]);
+        assert_eq!(lms_idle_ids(&list, "gemma"), vec!["gemma"]);
+        assert!(lms_idle_ids(&list, "qwen").is_empty());
+    }
+
+    #[test]
+    fn counts_local_users_once() {
+        let new = || Llm::new(String::new(), false, vec![]);
+        let before = LOCAL_USERS.load(Ordering::SeqCst);
+        let (a, b, idle) = (new(), new(), new());
+        a.use_local();
+        a.use_local();
+        b.use_local();
+        assert_eq!(LOCAL_USERS.load(Ordering::SeqCst), before + 2);
+        drop(idle);
+        drop(a);
+        assert_eq!(LOCAL_USERS.load(Ordering::SeqCst), before + 1);
+        drop(b);
+        assert_eq!(LOCAL_USERS.load(Ordering::SeqCst), before);
+    }
 
     #[test]
     fn repairs_raw_newlines_in_strings() {
